@@ -20,7 +20,9 @@ System-bar and display-cutout insets are sent to `ParsehPage.setInsets` in CSS p
 
 ## Lane C checks
 
-On 28 November 2026 a Google APIs API 36 emulator running Android System WebView 133.0.6943.137 played the upstream YouTube player from an HTTP loopback page. A separate Android tablet saved a 105,000-byte Unicode Blob, selected and read two files, saved an Everything backup, and restored a deleted document from the picked backup. Parseh's prompt-copy function wrote to Android's clipboard and the Android paste key placed the text in the field. [YouTube playback evidence and reproduction](../diagnostics/webview/README.md)
+On 28 November 2026 a local API 36 emulator with Android System WebView 133.0.6943.137 played YouTube’s IFrame API sample on the upstream HTTP loopback player. Hosted phone and tablet runs on the released a0.7.1 opened the same video in the same WebView version and delivered the tap. The playhead remained at zero, and Parseh displayed YouTube’s embedding-refusal message. The diagnostic now measures each video separately, including Blender Studio’s *Spring* as a second sample. [Playback traces and reproduction](../diagnostics/webview/README.md)
+
+A separate Android tablet saved a 105,000-byte Unicode Blob, selected and read two files, saved an Everything backup, and restored a deleted document from the picked backup. Parseh's prompt-copy function wrote to Android's clipboard and the Android paste key placed the text in the field. [YouTube playback evidence and reproduction](../diagnostics/webview/README.md)
 
 A 16 KB page-size emulator opened an ordinary settings backup link through Android's save sheet. After Android reclaimed the WebView with the sheet open, the recreated activity completed the selected ZIP and its manifest validated as `parseh-config/1`. A second process death during a page-created Blob save preserved all 53 UTF-8 bytes. The Android sharesheet delivered a JSON Blob to the separate Example Reader test app with the original filename, MIME type, text and caption. The acceptance runner's `--only export-recovery` repeats both process deaths.
 

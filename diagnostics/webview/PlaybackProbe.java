@@ -60,7 +60,7 @@ public class PlaybackProbe extends Instrumentation {
 
     @Override public void onStart() {
         Bundle result = new Bundle();
-        boolean passed = false;
+        String outcome = "FAIL";
         try {
             String url = args.getString("url");
             Intent intent = new Intent(getTargetContext(), ProbeActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -82,12 +82,18 @@ public class PlaybackProbe extends Instrumentation {
                         tap(x, y);
                         tapped = true;
                     }
+                    if (tapped && activity.transportError.isEmpty() && state.optString("notice")
+                            .contains("the owner of this video does not allow it to be played outside YouTube")) {
+                        // Parseh exposes this text for YouTube player errors 101 and 150.
+                        outcome = "REFUSED";
+                        break;
+                    }
                     if (tapped && state.optBoolean("playing")) {
                         double time = state.getDouble("time");
                         if (firstPlaying < 0) firstPlaying = time;
                         if (time - firstPlaying >= 1.0) {
                             result.putString("playhead", firstPlaying + " -> " + time);
-                            passed = true;
+                            outcome = "PASS";
                             break;
                         }
                     }
@@ -99,7 +105,7 @@ public class PlaybackProbe extends Instrumentation {
         } catch (Exception ex) {
             result.putString("error", ex.toString());
         }
-        result.putString("playback", passed ? "PASS" : "FAIL");
-        finish(passed ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+        result.putString("playback", outcome);
+        finish("PASS".equals(outcome) ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
     }
 }
