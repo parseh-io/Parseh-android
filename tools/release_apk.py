@@ -43,10 +43,11 @@ def check_unsigned(apk, tag):
 def verify_signed(unsigned, signed, expected_cert=None):
     sdk("zipalign", "-c", "-P", "16", "4", signed)
     info = sdk("apksigner", "verify", "--min-sdk-version", "26", "--verbose", "--print-certs", signed)
-    certs = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$", info, re.M)
-    if len(certs) != 1 or "CN=Android Debug" in info or "Verified using v2 scheme (APK Signature Scheme v2): true" not in info:
+    certs = set(re.findall(r"^(?:V[0-9.]+ Signer:|Signer #\d+) certificate SHA-256 digest: ([a-fA-F0-9]{64})$", info, re.M))
+    if (len(certs) != 1 or "Number of signers: 1" not in info.splitlines()
+            or "CN=Android Debug" in info or "Verified using v2 scheme (APK Signature Scheme v2): true" not in info):
         raise ValueError("Use the owner's single release certificate and enable APK Signature Scheme v2.")
-    fingerprint = certs[0].lower()
+    fingerprint = certs.pop().lower()
     if expected_cert is not None and expected_cert.lower().replace(":", "") != fingerprint:
         raise ValueError("The signed APK does not match the registered owner certificate.")
     with zipfile.ZipFile(unsigned) as original, zipfile.ZipFile(signed) as candidate:

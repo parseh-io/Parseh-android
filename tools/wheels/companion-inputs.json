@@ -1,0 +1,67 @@
+[
+  {
+    "path": "sources/chaquopy-17.2.0.tar.gz",
+    "url": "https://codeload.github.com/chaquo/chaquopy/tar.gz/1f63c93d8beaf7062fbe51888ab9235475df3bb8",
+    "sha256": "b1d8e9ac7d77418fe43c80ad5a13966686029c4f1c39f4a6945d2c2363c4f585"
+  },
+  {
+    "path": "sources/libffi-3.3.tar.gz",
+    "url": "https://sourceware.org/pub/libffi/libffi-3.3.tar.gz",
+    "sha256": "72fba7922703ddfa7a028d513ac15a85c8d54c8d67f55fa5a4802885dc652056"
+  },
+  {
+    "path": "notices/spacy-zh_core_web_sm-LICENSE.txt",
+    "url": "https://huggingface.co/spacy/zh_core_web_sm/resolve/e24daa32dbac9cef1d43a0cf0dffab90db725a13/LICENSE",
+    "sha256": "3933c176979b68bc6d0bcc902c7d6c130f1d127f476f17ba5cdba8d99cfd0012"
+  },
+  {
+    "path": "sources/pillow-11.0.0.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/a5/26/0d95c04c868f6bdb0c447e3ee2de5564411845e36a858cfd63766bc7b563/pillow-11.0.0.tar.gz",
+    "sha256": "72bacbaf24ac003fea9bff9837d1eedb6088758d41e100c1552930151f677739"
+  },
+  {
+    "path": "sources/cffi-1.17.1.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/fc/97/c783634659c2920c3fc70419e3af40972dbaf758daa229a7d6ea6135c90d/cffi-1.17.1.tar.gz",
+    "sha256": "1c39c6016c32bc48dd54561950ebd6836e1670f2ae46128f67cf49e789c52824"
+  },
+  {
+    "path": "sources/catalogue-2.0.10.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/38/b4/244d58127e1cdf04cf2dc7d9566f0d24ef01d5ce21811bab088ecc62b5ea/catalogue-2.0.10.tar.gz",
+    "sha256": "4f56daa940913d3f09d589c191c74e5a6d51762b3a9e37dd53b7437afd6cda15"
+  },
+  {
+    "path": "sources/pycparser-3.12.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/cb/27/eeb9f307bf07060f3d9f9aa0fb8c15b01bdfded0a941e4b2719c7f94cacd/pycparser-3.12.tar.gz",
+    "sha256": "f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6"
+  },
+  {
+    "path": "sources/pypinyin-0.55.0.tar.gz",
+    "url": "https://files.pythonhosted.org/packages/b4/a4/784cf98c09e0dc22776b0d7d8a4a5b761218bcae4608c2416ce1e167c8af/pypinyin-0.55.0.tar.gz",
+    "sha256": "b5711b3a0c6f76e67408ec6b2e3c4987a3a806b7c528076e7c7b86fcf0eaa66b"
+  },
+  {
+    "path": "sources/android-llvm-libcxx-d8003a456d14a3deb8054cdaa529ffbf02d9b262.tar.gz",
+    "url": "https://android.googlesource.com/toolchain/llvm-project/+archive/d8003a456d14a3deb8054cdaa529ffbf02d9b262/libcxx.tar.gz",
+    "sha256": "c61dfe2e4f34129e924f8659bbebd03728e57b5fd62f9564ef83a79dce89e0f0"
+  },
+  {
+    "path": "sources/android-llvm-libcxxabi-d8003a456d14a3deb8054cdaa529ffbf02d9b262.tar.gz",
+    "url": "https://android.googlesource.com/toolchain/llvm-project/+archive/d8003a456d14a3deb8054cdaa529ffbf02d9b262/libcxxabi.tar.gz",
+    "sha256": "b2892db24bd44f577571a63ab1d3982fb2667d28642338c2df89bc1494d2c489"
+  },
+  {
+    "path": "sources/android-llvm-libunwind-d8003a456d14a3deb8054cdaa529ffbf02d9b262.tar.gz",
+    "url": "https://android.googlesource.com/toolchain/llvm-project/+archive/d8003a456d14a3deb8054cdaa529ffbf02d9b262/libunwind.tar.gz",
+    "sha256": "c64cbd4feb909e0c8deb1976a836c24a433c5516f8744f4ca35ef9e757adc934"
+  },
+  {
+    "path": "sources/phrase-pinyin-data-cee0ed6e6e4898580cafd2bd5e3723e20b214aa0.tar.gz",
+    "url": "https://codeload.github.com/mozillazg/phrase-pinyin-data/tar.gz/cee0ed6e6e4898580cafd2bd5e3723e20b214aa0",
+    "sha256": "38cdf9fd78df9cfa6a9cab7a6c994bbfcf11a206f8f57ce655b3478ef8da56dc"
+  },
+  {
+    "path": "sources/pinyin-data-fa9761fff402f8560196b1ba085c437c52b56d7c.tar.gz",
+    "url": "https://codeload.github.com/mozillazg/pinyin-data/tar.gz/fa9761fff402f8560196b1ba085c437c52b56d7c",
+    "sha256": "8af5a09ad9acd628f56ff28cb62aede121a6862465da512e8a8784032d6ede89"
+  }
+]
