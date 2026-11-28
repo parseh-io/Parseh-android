@@ -59,8 +59,9 @@ class Target:
     def pid(self):
         return self.adb("shell", "pidof", APP, check=False)
 
-    def open(self):
-        self.adb("shell", "am", "start", "-W", "-n", APP + "/.MainActivity",
+    def open(self, fullscreen=False):
+        window = ["--windowingMode", "1"] if fullscreen else []
+        self.adb("shell", "am", "start", "-W", *window, "-n", APP + "/.MainActivity",
                  "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
         until("Parseh activity in the foreground", lambda: any(
             ("topResumedActivity" in row or "mResumedActivity" in row) and APP + "/.MainActivity" in row
@@ -226,15 +227,27 @@ def edit_and_restore(target, page, stack):
     target.adb("shell", "input", "keyevent", "BACK")
     until("back consumed by sheet", lambda: not page.js("!!document.querySelector('.ae-moresheet.dk-in')"))
     assert page.js("location.pathname") == path
-    viewport = page.js("[innerWidth, innerHeight]")
+    def task_mode():
+        for line in target.adb("shell", "dumpsys", "activity", "activities").splitlines():
+            if "* Task{" in line and APP + " " in line and "visible=true" in line:
+                mode = re.search(r"\bmode=([\w-]+)", line)
+                if mode:
+                    return mode.group(1)
+
+    area = page.js("innerWidth * innerHeight")
     target.adb("shell", "am", "start", "-f", "0x14000000", "-n", SENDER + "/.ReaderActivity",
                "--es", "scenario", "split")
     try:
-        until("split-screen viewport", lambda: page.js("[innerWidth, innerHeight]") != viewport)
+        until("Android placed Parseh in split screen", lambda: task_mode() == "multi-window")
+        until("split-screen viewport", lambda: page.js("innerWidth * innerHeight") < area)
+        split_area = page.js("innerWidth * innerHeight")
         assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
     finally:
         target.adb("shell", "am", "force-stop", SENDER)
-    until("full-screen editor after leaving split screen", lambda: page.js("[innerWidth, innerHeight]") == viewport)
+    target.open(fullscreen=True)
+    until("Android restored Parseh's full-screen task", lambda: task_mode() == "fullscreen")
+    until("expanded editor after leaving split screen", lambda: page.js("!document.hidden && innerWidth * innerHeight") > split_area)
+    assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
     target.adb("shell", "settings", "put", "system", "user_rotation", str(old))
     print("PASS: edit survived rotation and split screen without reload and Android back closed the sheet", flush=True)
 
@@ -358,7 +371,7 @@ def run():
                         help="refuse the first-job permission and verify the result when reopening")
     parser.add_argument("--fixture-checkout", type=Path, default=Path("../Parseh"),
                         help="upstream checkout containing its app acceptance fixture generator")
-    parser.add_argument("--import-kind", choices=["book", "document", "deck", "film"])
+    parser.add_argument("--import-kind", choices=["book", "document", "deck", "film", "channel"])
     parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "bridge", "exports", "export-recovery", "imports", "platform"])
     args = parser.parse_args()
     target = Target(args.serial)

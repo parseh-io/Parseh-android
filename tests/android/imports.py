@@ -155,14 +155,19 @@ def run(target, page, stack, tmp, checkout, only=None):
               page.js("!!document.querySelector('video')"))
         open_note(video)
         print("PASS: picked a film and subtitles and opened the local player", flush=True)
+
+    def channel():
         page.goto("/m/videos/add/")
         click(".af-way[data-v=zip]")
         pick("#choose-zip", "video.zip")
         until("video archive examined", lambda: page.js("!document.querySelector('#zip-facts').hidden"))
         click(next_button)
-        step("s-ready", 90)
-        page.goto("/m/videos/")
-        channel = page.js("document.querySelector('.m-chead[data-chan] a[href]')?.pathname")
+        until("video archive imported", lambda: page.js("location.pathname === '/m/videos/' || "
+              "!!document.querySelector('#flow > #s-ready.dk-shown')"), 90)
+        if page.js("location.pathname") != "/m/videos/":
+            page.goto("/m/videos/")
+        channel = until("imported channel link on the mobile shelf",
+                        lambda: page.js("document.querySelector('.m-chead[data-chan] a[href]')?.pathname"))
         assert channel and channel.startswith("/m/videos/"), "imported channel missing from the video shelf"
         page.goto(channel.replace("/m/videos/", "/youtube/c/", 1), channel)
         page.assert_mobile()
@@ -170,7 +175,7 @@ def run(target, page, stack, tmp, checkout, only=None):
         print("PASS: opened the imported channel through its mobile redirect", flush=True)
 
     failures = []
-    for name, check in [('book', book), ('document', document), ('deck', deck), ('film', film)]:
+    for name, check in [('book', book), ('document', document), ('deck', deck), ('film', film), ('channel', channel)]:
         if only is None or only == name:
             try:
                 check()

@@ -31,7 +31,7 @@ keytool -genkeypair -keystore "$directory/test.p12" -storepass ephemeral-ci \
   -alias fixture -keyalg RSA -validity 1 -dname 'CN=Temporary CI release smoke test'
 "$sdk_tools/apksigner" sign --ks "$directory/test.p12" --ks-pass pass:ephemeral-ci \
   --out "$directory/test.apk" "$unsigned"
-adb -s "$serial" install "$directory/test.apk"
+adb -s "$serial" install --no-incremental "$directory/test.apk"
 installed=true
 adb -s "$serial" shell am start -W -n io.parseh.app/.MainActivity
 for attempt in {1..40}; do
@@ -45,7 +45,8 @@ root = ElementTree.parse(sys.argv[1]).getroot()
 for view in root.findall(".//node[@class='android.webkit.WebView']"):
     for control in view.iter("node"):
         labels = (control.get("text", ""), control.get("content-desc", ""))
-        if control.get("enabled") == "true" and any(label.strip().startswith("Books") for label in labels):
+        actionable = control.get("enabled") == "true" and control.get("clickable") == "true"
+        if actionable and any(label.strip().split()[:1] == ["Books"] for label in labels):
             print("Books is accessible in the production WebView.")
             sys.exit(0)
 sys.exit(1)
