@@ -2,6 +2,7 @@
 """System interactions on the disposable acceptance target, after the notification grant test."""
 import json
 import re
+import time
 import uuid
 
 from bridge_acceptance import answer, find_control, launch, tap
@@ -15,6 +16,71 @@ def top_activity(target, name):
 def granted(target, permission):
     info = target.adb("shell", "dumpsys", "package", "io.parseh.app")
     return bool(re.search(re.escape("android.permission." + permission) + r": granted=true", info))
+
+
+def native_video_fullscreen(target, page, video):
+    from acceptance import APP, until
+
+    def window_focus():
+        windows = target.adb("shell", "dumpsys", "window", "displays")
+        return next((line.strip() for line in windows.splitlines() if "mCurrentFocus=" in line), "")
+
+    def native_views():
+        dump = target.adb("shell", "dumpsys", "activity", APP + "/.MainActivity")
+        web = re.search(r"(?m)^( *)android\.webkit\.WebView\{\S+ ([VI])", dump)
+        if not web:
+            return None, None
+        # The shell attaches the custom view beside its WebView and makes the WebView invisible.
+        sibling = re.search(r"(?m)^" + web[1] + r"([\w.$]+\{\S+) V", dump[web.end():])
+        return web[2], sibling[1] if sibling else None
+
+    def attached():
+        visibility, custom_view = native_views()
+        return visibility == "I" and custom_view
+
+    page.goto(video)
+    until("visible WebView before native fullscreen", lambda: native_views() == ("V", None))
+    coords = page.js("""(() => {
+        const button = document.createElement('button');
+        button.textContent = 'Fullscreen video';
+        button.style.cssText = 'position:fixed;left:20%;top:30%;z-index:2147483647';
+        button.onclick = () => { button.remove(); document.querySelector('video').requestFullscreen(); };
+        document.body.append(button);
+        window.__nativeVideoTest = true;
+        const r = button.getBoundingClientRect();
+        return [(r.x + r.width/2)*devicePixelRatio, (r.y + r.height/2)*devicePixelRatio].map(Math.round);
+    })()""")
+    confirmed = target.adb("shell", "settings", "get", "secure", "immersive_mode_confirmations") == "confirmed"
+    focused_since = None
+
+    def ready_for_back():
+        nonlocal focused_since, confirmed
+        focus = window_focus()
+        if "ImmersiveModeConfirmation" in focus:
+            tap(target, "Got it")
+            confirmed = True
+        if APP not in focus or ".MainActivity" not in focus:
+            focused_since = None
+            return False
+        if focused_since is None:
+            focused_since = time.monotonic()
+        # Android can give its delayed first-use tutorial input focus after the custom view appears.
+        return time.monotonic() - focused_since >= (0.25 if confirmed else 2)
+
+    target.adb("shell", "input", "tap", str(coords[0]), str(coords[1]))
+    try:
+        until("actual video entered DOM fullscreen",
+              lambda: page.js("document.fullscreenElement === document.querySelector('video')"))
+        until("Android attached the native fullscreen view", attached)
+        until("Parseh's fullscreen window has input focus", ready_for_back)
+        target.adb("shell", "input", "keyevent", "BACK")
+        until("Android Back exited video fullscreen in the same document",
+              lambda: page.js("window.__nativeVideoTest && !document.fullscreenElement && location.pathname") == video)
+        until("native custom view detached and WebView visible", lambda: native_views() == ("V", None))
+    except Exception as error:
+        error.add_note(f"Android focus={window_focus()}, WebView/custom view={native_views()}, "
+                       f"DOM={page.js('[location.pathname, document.fullscreenElement?.tagName]')}")
+        raise
 
 
 def run(target, page, stack):
@@ -109,11 +175,7 @@ def run(target, page, stack):
         until("Android back left Parseh's fullscreen player", lambda: page.js(
             "!document.documentElement.classList.contains('m-vfullon')"))
         print("PASS: Android tap expanded the real player and back closed it", flush=True)
-        # The upstream player skips the native request when Android already owns the screen.
-        page.js("document.documentElement.requestFullscreen()")
-        until("native WebView custom fullscreen", lambda: page.js("document.fullscreenElement===document.documentElement"))
-        target.adb("shell", "input", "keyevent", "BACK")
-        until("Android back exited fullscreen", lambda: page.js("!document.fullscreenElement"))
+        native_video_fullscreen(target, page, video)
     finally:
         target.adb("shell", "settings", "put", "system", "user_rotation", old if old.isdigit() else "0")
     print("PASS: native custom fullscreen and Android back", flush=True)
