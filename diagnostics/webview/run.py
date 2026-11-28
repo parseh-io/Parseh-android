@@ -152,7 +152,7 @@ def main():
         origin = start_server(stack, args.checkout, revision, work, videos, key, port)
         run(*adb, "reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
         stack.callback(subprocess.run, [*adb, "reverse", "--remove", f"tcp:{port}"])
-        run(*adb, "install", "-t", apk)
+        run(*adb, "install", "--no-incremental", "-t", apk)
         stack.callback(subprocess.run, [*adb, "uninstall", APP])
         outcomes = []
         for video in videos:

@@ -9,6 +9,11 @@ on:
         description: Full SHA of a public parseh-io/Parseh commit with the mobile contract
         required: true
         type: string
+      scope:
+        description: Diagnostics to run
+        type: choice
+        default: all
+        options: [all, packages-16k]
 
 permissions:
   contents: read
@@ -16,6 +21,7 @@ permissions:
 jobs:
   payload:
     name: Host payload tests
+    if: github.event_name != 'workflow_dispatch' || inputs.scope != 'packages-16k'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +43,7 @@ jobs:
         probe: [Playback, Packages]
         profile: [pixel_7, pixel_tablet]
         target: [google_apis]
+        exclude: ${{ fromJSON(inputs.scope == 'packages-16k' && '[{"target":"google_apis"}]' || '[]') }}
         include:
           - probe: Packages
             profile: pixel_7
@@ -102,10 +109,12 @@ jobs:
           profile: ${{ matrix.profile }}
           emulator-port: 5554
           script: bash .github/workflows/run-probe.sh
-      - name: Retain the instrumentation report
+      - name: Retain instrumentation and Android crash evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.probe }}-${{ matrix.profile }}-${{ matrix.target }}
-          path: ${{ runner.temp }}/probe-report.txt
+          path: |
+            ${{ runner.temp }}/probe-report.txt
+            ${{ runner.temp }}/probe-failure/
           if-no-files-found: ignore

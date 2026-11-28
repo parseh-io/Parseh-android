@@ -18,23 +18,33 @@ public final class PackageProbe extends Instrumentation {
         start();
     }
 
+    public void stage(String name) {
+        Bundle status = new Bundle();
+        status.putString("stage", name);
+        sendStatus(1, status);
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         int code = Activity.RESULT_CANCELED;
         try {
             Context ctx = getTargetContext();
+            stage("start Python");
             Python.start(new AndroidPlatform(ctx));
+            stage("install language models");
             Python.getInstance().getModule("android_models").callAttr("setup",
                     ctx.getApplicationInfo().sourceDir, ctx.getNoBackupFilesDir().getPath());
             File archive = new File(ctx.getCacheDir(), "parseh.zip");
+            stage("copy Parseh archive");
             try (InputStream input = ctx.getAssets().open("parseh.zip");
                  FileOutputStream output = new FileOutputStream(archive)) {
                 byte[] buffer = new byte[65536];
                 int count;
                 while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             }
+            stage("load package probe");
             String evidence = Python.getInstance().getModule("package_probe")
-                    .callAttr("run", archive.getPath()).toString();
+                    .callAttr("run", archive.getPath(), this).toString();
             result.putString("features", evidence);
             if (new JSONObject(evidence).getBoolean("all_passed")) code = Activity.RESULT_OK;
         } catch (Exception e) {

@@ -64,9 +64,10 @@ def chinese(root):
     assert all(reading.strip() for word, reading in pairs), "missing pinyin for a Chinese word"
 
 
-def run(archive):
+def run(archive, progress):
     outcomes = {}
     with tempfile.TemporaryDirectory(dir=Path(archive).parent) as tmp:
+        progress.stage("unpack Parseh archive")
         with zipfile.ZipFile(archive) as z:
             z.extractall(tmp)
         tree, = Path(tmp).glob("parseh-*")
@@ -76,6 +77,7 @@ def run(archive):
         for name, check in [("server_import", lambda root: __import__("serve")), ("identity", identity),
                             ("jpeg", photo), ("heic", heic), ("pdf_svg", pdf), ("chinese", chinese)]:
             try:
+                progress.stage(name)
                 check(tree)
                 outcomes[name] = "pass"
             except Exception as exc:
