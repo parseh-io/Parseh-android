@@ -35,6 +35,15 @@ python3 tools/payload.py --variant debug --checkout ../Parseh --output build/pay
 3. Run the phone and tablet acceptance tests on the release inputs. Include rotation while editing, split screen, process death and draft recovery, the share inbox while open and closed, backup export and restore, and pairing, bidirectional sync and job completion against a fresh computer install. Record Android and WebView versions with the playback result.
 4. Test an **in-place update** on a disposable install containing a studio draft, study history, media, pairings and a pending shared file. Interrupt the update while installing its writable tree and reopen it. Verify the data and stable installation identity survive, the newest code runs, and removed program files are gone. The CI build also exercises interrupted extraction and data preservation with the updater embedded in the APK. The two release manifests identify shipped files. Keep user-created files anywhere in the tree, preserve collisions before replacing them, and complete or recover extraction before opening the server. The inbox lives outside the tree.
 
+**Retest the existing candidate after a runner correction.** Land the acceptance-runner fix on the default branch. Copy `Candidate run` and `Unsigned SHA-256` from the draft and dispatch **Retest existing Android APKs** on that branch. Its four emulators use the original run’s debug APK, share sender and compared unsigned release. Each also cold-starts the production variant. The tag and APKs stay in place.
+
+```sh
+gh workflow run retest.yml --ref main -f tag=android-a0.7.1-1 \
+  -f candidate_run="$CANDIDATE_RUN" -f unsigned_sha256="$UNSIGNED_SHA256"
+```
+
+Use the newest dispatch for these candidate inputs. The four matrix cells and the final **Accepted candidate** job must pass together. If the runner changes again, dispatch a new retest. During publication, supply its Actions run ID in the optional `retest_run` field, or append `-f retest_run="$RETEST_RUN"` to the publish command below. An APK correction requires a new Android build number and tag. [Retest workflow](../.github/workflows/retest.yml)
+
 **Backups.** Use Parseh's Settings → Backups to save a backup outside app storage and restore it in a fresh install. Include a large backup in the test so the save exercises the streaming `saveUrl` path. Android's cloud backup has a 25 MB limit per app. The shell stores the writable tree, inbox and installation identity in private `noBackupFilesDir` and excludes app data from cloud backup and device transfer. Check the manifest and backup rules on both sides of Android 12. Some manufacturers still transfer data between devices when `allowBackup="false"` alone is set. Clearing storage or uninstalling removes the person's local copy. A development APK uses a debug signing certificate. Export a Parseh backup before replacing that install with the owner-signed release and restore it afterward. [Android Auto Backup](https://developer.android.com/identity/data/autobackup)
 
 ## Sign and publish the APK

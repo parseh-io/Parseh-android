@@ -7,6 +7,10 @@ on:
         description: Android tag of the owner-signed draft
         required: true
         type: string
+      retest_run:
+        description: Successful default-branch retest run ID if the original acceptance failed
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -24,7 +28,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
       CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RETEST_RUN: ${{ inputs.retest_run }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Identify the signed draft and its CI build
         run: |
           set -euo pipefail
@@ -40,16 +50,14 @@ jobs:
           run=$(jq -r .body draft.json | sed -nE 's/^Candidate run: ([0-9]+)$/\1/p')
           digest=$(jq -r .body draft.json | sed -nE 's/^Unsigned SHA-256: ([0-9a-f]{64})$/\1/p')
           [[ "$run" =~ ^[0-9]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
-          commit=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
-          workflow=$(gh api "repos/$GH_REPO/actions/workflows/app.yml" --jq .id)
-          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg commit "$commit" --arg tag "$TAG" --argjson workflow "$workflow" \
-            '.head_sha == $commit and .head_branch == $tag and .workflow_id == $workflow and .conclusion == "success"' >/dev/null
+          python3 .github/workflows/acceptance-evidence.py verify "$TAG" "$run" "$digest" --retest-run "$RETEST_RUN"
           gh run download "$run" -n unsigned-primary -D unsigned
           printf '%s  %s\n' "$digest" unsigned/app-release-unsigned.apk | sha256sum --check --strict
           gh release download "$TAG" -p 'parseh-android.apk*' -D signed
           jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  signed/" + .name' draft.json | sha256sum --check --strict
           echo "RELEASE_API=$release" >> "$GITHUB_ENV"
-          echo "CANDIDATE_COMMIT=$commit" >> "$GITHUB_ENV"
+          echo "CANDIDATE_RUN=$run" >> "$GITHUB_ENV"
+          echo "UNSIGNED_SHA256=$digest" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.CANDIDATE_COMMIT }}
@@ -72,6 +80,7 @@ jobs:
           jq -e --slurpfile saved draft.json '
             def candidate: [.id, .tag_name, .prerelease, .body, ([.assets[] | [.id,.name,.digest,.state]] | sort)];
             candidate == ($saved[0] | candidate)' current.json >/dev/null
+          python3 .github/workflows/acceptance-evidence.py verify "$TAG" "$CANDIDATE_RUN" "$UNSIGNED_SHA256" --retest-run "$RETEST_RUN"
           if jq -e .draft current.json >/dev/null; then
             gh api --silent --method PATCH "$RELEASE_API" -F draft=false -F prerelease=false -f make_latest=true
           fi

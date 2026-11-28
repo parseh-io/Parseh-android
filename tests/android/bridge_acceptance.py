@@ -40,7 +40,10 @@ def find_control(target, label, timeout=25):
         elif scroll_area is not None:
             x1, y1, x2, y2 = map(int, re.findall(r'\d+', scroll_area.get("bounds")))
             x = str((x1 + x2) // 2)
-            target.adb("shell", "input", "swipe", x, str(y2 - 8), x, str(y1 + 8), "350")
+            # A swipe from the bottom edge is Android's Home gesture in a landscape picker.
+            height = y2 - y1
+            target.adb("shell", "input", "swipe", x, str(y1 + 3 * height // 4),
+                       x, str(y1 + height // 4), "350")
     raise AssertionError(f"Cannot find enabled Android control {label!r} in {labels}")
 
 

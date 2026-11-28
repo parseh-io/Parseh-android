@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import shlex
 import time
 from urllib.parse import quote
 import wave
@@ -126,23 +127,25 @@ def check_job(target, page, stack, peer, computer, token, deny):
         target.adb("shell", "cmd", "jobscheduler", "run", "-f", *job_args, check=False)
         time.sleep(5)
         eventually("headless sync to finish", lambda: not target.adb("shell", "pidof", PACKAGE + ":engine", check=False))
-        active = target.adb("shell", "dumpsys", "notification", "--noredact")
+        # The phone asked for this job. The computer's HTTP /__jobs/state
+        # only covers jobs it asked for itself, even after it has rendered ours.
+        saved = json.loads(target.adb("shell", "run-as", PACKAGE, "cat", "no_backup/parseh/config/sync/jobs.json"))
+        record = saved["asked"][job]
+        assert record["state"] != "failed", f"{title}: {record.get('reason') or record.get('say')}"
+        keys = target.adb("shell", "cmd", "notification", "list").splitlines()
+        key = next((key for key in keys if key.split("|")[1:4] == [PACKAGE, "1", job]), None)
         if deny:
-            assert "Drawings ready" not in active
-            saved = json.loads(target.adb("shell", "run-as", PACKAGE, "cat", "no_backup/parseh/config/sync/jobs.json"))
-            record = saved["asked"][job]
-            assert record.get("state") != "failed", record.get("reason")
-            if record.get("state") == "done":
+            assert key is None, f"Android posted a notification for refused job {job}"
+            if record["state"] == "done":
                 assert not record.get("seen"), "worker hid the news after permission was refused"
                 break
-            continue
-        if job in active and "Drawings ready" in active:
+        elif record["state"] == "done" and key:
+            notification = target.adb("shell", "cmd", "notification", "get", shlex.quote(key))
+            assert "Drawings ready" in notification, notification
             break
-        if "Drawings not made" in active:
-            state = computer("/__jobs/state?id=" + job)
-            raise AssertionError("The paired computer could not render the drawing: " + str(state))
     else:
-        raise AssertionError("Headless WorkManager did not announce the completed job")
+        raise AssertionError(f"No headless job completion after six worker cycles: {job} "
+                             f"state={record['state']}, say={record.get('say')}, notification={key}")
     if deny:
         target.open()
     else:
