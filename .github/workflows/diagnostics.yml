@@ -14,6 +14,11 @@ on:
         type: choice
         default: all
         options: [all, packages-16k]
+      guest_ram:
+        description: Emulator memory for reproducing package memory pressure
+        type: choice
+        default: image-default
+        options: [image-default, 4096M]
 
 permissions:
   contents: read
@@ -108,6 +113,7 @@ jobs:
           arch: x86_64
           profile: ${{ matrix.profile }}
           emulator-port: 5554
+          ram-size: ${{ inputs.guest_ram == '4096M' && '4096M' || '' }}
           script: bash .github/workflows/run-probe.sh
       - name: Retain instrumentation and Android crash evidence
         if: always()
