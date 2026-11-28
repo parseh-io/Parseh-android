@@ -50,3 +50,23 @@ On 28 November 2026 a disposable device tree ran the published ZIP in app mode o
 | C | Fix the Markdown picker/draft race described above in Parseh. An explicit signal when a job is first sent would also let Android request permission without polling. If a concurrent startup or page check consumes a share before the receiver's inbox request, Parseh retains refusals but discards successful files' counts. A short-lived per-filename receipt would let the receiver show the exact count then too. Today it shows “Shared with Review later” for a success in that race. |
 | D | For a durable announcement on whichever page opens after notifications were refused, Parseh's foreground news handler needs to handle the bridge's `{shown: false}` result before acknowledging the news. The result itself remains in Settings. The existing calls-only sync, job runner and completion news work in the headless worker. |
 | E | The upstream release supplies the archive and checksum required for Android release builds. Android signing and distribution belong to this repository and its owner. |
+
+## Paired transcription on the published build
+
+On 28 November 2026, local Android 16 (API 36, x86-64) emulators ran Parseh a0.7.1 (1). The debug APK had SHA-256 `c6706f8bfe0fa696a16910d983e1aad8dbf180e04b3537a8ea54150d433d3f5d` and carried the published ZIP pinned above. Each run paired the phone with a fresh desktop unpacked from that APK. The desktop used its own temporary settings, Chrome 157 and the real `large-v3-turbo` Whisper model on a GeForce GTX 1650. These results came from local runs. [Android transcription acceptance test](../tests/android/youtube_job.py)
+
+| Source chosen in the mobile Add video page | Result on the phone |
+|---|---|
+| The public 19-second YouTube video *Me at the zoo*. Desktop Chrome recorded its tab audio. | Four captions and 36 timed words returned. The draft contained the exact returned transcript, including “elephant” and “cool”. The video was saved to the shelf and opened in the mobile player. |
+| A five-second MP4 with generated English speech selected from Android Downloads. The phone sent the film to the computer. | One caption and 16 timed words returned. The draft included “library” and “blue”. The local film was saved to the shelf and opened in the mobile player. |
+
+For reproduction, use a disposable emulator without Parseh installed and a host Python 3.12 with the Parseh desktop dependencies and `websockets`. Set `SERIAL` to the emulator serial, `APK` to the debug APK, and `STT` to a compatible Parseh `stt/` containing the runtime and model. Place `adb` on PATH and install Chrome. The second command creates the spoken fixture with FFmpeg's flite filter.
+
+```sh
+python tests/android/youtube_job.py --serial "$SERIAL" --app "$APK" --stt-root "$STT"
+ffmpeg -f lavfi -i color=blue:s=128x96:r=10 \
+  -f lavfi -i 'flite=voice=slt:text=The library on the corner has a blue door. The students read their books every afternoon.' \
+  -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac spoken.mp4
+python tests/android/youtube_job.py --serial "$SERIAL" --app "$APK" --stt-root "$STT" \
+  --film spoken.mp4 --expect library blue
+```

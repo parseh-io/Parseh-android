@@ -41,6 +41,13 @@ def until(description, fn, timeout=40):
     raise AssertionError("Timed out waiting for " + description)
 
 
+def orient(target, landscape):
+    size = re.findall(r"(\d+)x(\d+)", target.adb("shell", "wm", "size"))[-1]
+    natural_landscape = int(size[0]) > int(size[1])
+    rotation = "0" if natural_landscape == landscape else "1"
+    target.adb("shell", "settings", "put", "system", "user_rotation", rotation)
+
+
 class Target:
     def __init__(self, serial):
         self.serial = serial
@@ -193,9 +200,9 @@ def start_partner(stack, apk, root, prepare=None):
     return port, api
 
 
-def document(api, title):
+def document(api, title, base="/studio"):
     md = f"---\ntitle: {title}\nlang: en\ntarget: it\n---\n\n# {title}\n\nOne.\n\nTwo.\n\nThree.\n"
-    result = api("/studio/api/docs", {"markdown": md})
+    result = api(base + "/api/docs", {"markdown": md})
     return (result.get("meta") or result)["id"]
 
 
@@ -382,9 +389,7 @@ def run():
         stack.callback(restore_orientation)
         target.adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
         landscape = args.orientation == "sideways"
-        natural = re.findall(r"(\d+)x(\d+)", target.adb("shell", "wm", "size"))[-1]
-        native_landscape = int(natural[0]) > int(natural[1])
-        target.adb("shell", "settings", "put", "system", "user_rotation", "0" if landscape == native_landscape else "1")
+        orient(target, landscape)
         until("requested " + args.orientation + " orientation", lambda: page.js("innerWidth > innerHeight") == landscape)
         port = page.js("location.port")
         forwarded = target.adb("forward", "tcp:0", "tcp:" + port)

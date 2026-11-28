@@ -6,7 +6,7 @@ import subprocess
 import sys
 import uuid
 
-from acceptance import until
+from acceptance import document as make_document, until
 from bridge_acceptance import tap
 
 
@@ -22,7 +22,7 @@ def run(target, page, stack, tmp, checkout, only=None):
     assets["film.mp4"] = folder / "film.mp4"
     assets["photo.png"] = checkout / "lib/icons/apple-touch-icon.png"
     prefix = uuid.uuid4().hex[:6] + "-"
-    for name in ("de-book.zip", "lesson.md", "deck.zip", "film.mp4", "sub.srt", "photo.png"):
+    for name in ("de-book.zip", "lesson.md", "deck.zip", "film.mp4", "sub.srt", "photo.png", "video.zip"):
         dest = "/sdcard/Download/" + prefix + name
         target.adb("push", str(assets[name]), dest)
         target.adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
@@ -45,6 +45,13 @@ def run(target, page, stack, tmp, checkout, only=None):
         until(name, lambda: page.js(f"!!document.querySelector({selector})?.getClientRects().length"), timeout)
 
     next_button = "#flow [data-dk=next]"
+    def open_note(base):
+        notes = base.rstrip("/") + "/notes"
+        doc = make_document(page.api, "Learning note", base=notes)
+        page.goto(notes + "/doc/" + doc + "/edit")
+        page.assert_mobile()
+        until("mobile note editor", lambda: page.js("!!document.querySelector('#src') && !!window.__appEdit"))
+
     def book():
         page.goto("/m/books/add/")
         pick("#choose", "de-book.zip")
@@ -54,6 +61,7 @@ def run(target, page, stack, tmp, checkout, only=None):
         step("s-ready", 90)
         page.goto("/books/german/mini-de/reader/")
         page.assert_mobile()
+        open_note("/books/german/mini-de")
         print("PASS: picked and imported a book bundle, built its reader on Android", flush=True)
 
     def document():
@@ -141,9 +149,25 @@ def run(target, page, stack, tmp, checkout, only=None):
         step("s-empty")
         click(next_button)
         step("s-ready", 90)
-        page.goto(page.js("document.querySelector('#r-open').getAttribute('href')"))
-        assert page.js("!!document.querySelector('video')"), "film player missing"
+        video = page.js("document.querySelector('#r-open').getAttribute('href')")
+        click("#r-open")
+        until("imported film in the local player", lambda: page.js("location.pathname") == video and
+              page.js("!!document.querySelector('video')"))
+        open_note(video)
         print("PASS: picked a film and subtitles and opened the local player", flush=True)
+        page.goto("/m/videos/add/")
+        click(".af-way[data-v=zip]")
+        pick("#choose-zip", "video.zip")
+        until("video archive examined", lambda: page.js("!document.querySelector('#zip-facts').hidden"))
+        click(next_button)
+        step("s-ready", 90)
+        page.goto("/m/videos/")
+        channel = page.js("document.querySelector('.m-chead[data-chan] a[href]')?.pathname")
+        assert channel and channel.startswith("/m/videos/"), "imported channel missing from the video shelf"
+        page.goto(channel.replace("/m/videos/", "/youtube/c/", 1), channel)
+        page.assert_mobile()
+        assert page.js("!!document.querySelector('a[href^=\"/youtube/v/\"]')")
+        print("PASS: opened the imported channel through its mobile redirect", flush=True)
 
     failures = []
     for name, check in [('book', book), ('document', document), ('deck', deck), ('film', film)]:

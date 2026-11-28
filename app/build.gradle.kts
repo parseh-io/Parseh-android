@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
 plugins {
@@ -44,6 +45,20 @@ chaquopy {
                 install("-r", rootProject.file("gradle/python-mobile.txt").absolutePath)
             }
         }
+    }
+}
+
+// Chaquopy 17.2 visits asset directories in filesystem order. Sort the
+// generated hash manifest while it is still the producing task's output.
+tasks.matching { it.name.endsWith("PythonBuildAssets") }.configureEach {
+    doLast {
+        fun orderKeys(value: Any?): Any? = when (value) {
+            is Map<*, *> -> value.entries.associate { (k, v) -> k as String to orderKeys(v) }.toSortedMap()
+            is List<*> -> value.map(::orderKeys)
+            else -> value
+        }
+        val manifest = outputs.files.singleFile.resolve("chaquopy/build.json")
+        manifest.writeText(JsonOutput.toJson(orderKeys(JsonSlurper().parse(manifest))))
     }
 }
 

@@ -54,7 +54,14 @@ def verify_signed(unsigned, signed, expected_cert=None):
         names = original.namelist()
         if names != candidate.namelist() or len(set(names)) != len(names):
             raise ValueError("Signing changed the APK entries. Use the documented v2 signing command.")
+        layout = ("compress_type", "compress_size", "file_size", "CRC", "flag_bits", "external_attr")
         for name in names:
+            before = original.getinfo(name)
+            after = candidate.getinfo(name)
+            # The signer may move offsets to align entries. Android also relies
+            # on their storage method, particularly for uncompressed native code.
+            if any(getattr(before, field) != getattr(after, field) for field in layout):
+                raise ValueError(f"Signing changed the ZIP layout of {name}.")
             with original.open(name) as left, candidate.open(name) as right:
                 if digest(left) != digest(right):
                     raise ValueError(f"Signing changed {name}.")

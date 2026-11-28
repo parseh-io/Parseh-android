@@ -18,7 +18,7 @@ def granted(target, permission):
 
 
 def run(target, page, stack):
-    from acceptance import until
+    from acceptance import orient, until
     until("trusted mobile page", lambda: page.js("location.origin.startsWith('http://127.0.0.1:') && !!window.ParsehPage"))
     token = "doors-" + uuid.uuid4().hex[:7]
     path = "/later/"
@@ -88,26 +88,27 @@ def run(target, page, stack):
 
     old = target.adb("shell", "settings", "get", "system", "user_rotation")
     target.adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
-    target.adb("shell", "settings", "put", "system", "user_rotation", "1")
+    orient(target, landscape=True)
     try:
         until("landscape WebView", lambda: page.js("innerWidth>innerHeight"))
         page.goto("/m/videos/")
-        video = page.js("""document.querySelector('a[href^="/youtube/v/"]')?.getAttribute('href')""")
-        if video:
-            page.goto(video)
-            control = until("visible Parseh fullscreen control", lambda: page.js("""(() => {
-                const r = document.querySelector('button.m-vfull')?.getBoundingClientRect();
-                return r?.width && r.height ? [Math.round((r.x + r.width/2)*devicePixelRatio),
-                    Math.round((r.y + r.height/2)*devicePixelRatio)] : null;
-            })()"""))
-            target.adb("shell", "input", "tap", str(control[0]), str(control[1]))
-            until("Parseh video and subtitles on the whole screen", lambda: page.js(
-                "document.documentElement.classList.contains('m-vfullon') && "
-                "document.querySelector('button.m-vfull')?.getAttribute('aria-pressed') === 'true'"))
-            target.adb("shell", "input", "keyevent", "BACK")
-            until("Android back left Parseh's fullscreen player", lambda: page.js(
-                "!document.documentElement.classList.contains('m-vfullon')"))
-            print("PASS: Android tap expanded the real player and back closed it", flush=True)
+        video = page.js("""[...document.querySelectorAll('a[href^="/youtube/v/"]')]
+            .find(link => link.textContent.includes('-film'))?.getAttribute('href')""")
+        assert video, "imported local film missing from the shelf"
+        page.goto(video)
+        control = until("visible Parseh fullscreen control", lambda: page.js("""(() => {
+            const r = document.querySelector('button.m-vfull')?.getBoundingClientRect();
+            return r?.width && r.height ? [Math.round((r.x + r.width/2)*devicePixelRatio),
+                Math.round((r.y + r.height/2)*devicePixelRatio)] : null;
+        })()"""))
+        target.adb("shell", "input", "tap", str(control[0]), str(control[1]))
+        until("Parseh video and subtitles on the whole screen", lambda: page.js(
+            "document.documentElement.classList.contains('m-vfullon') && "
+            "document.querySelector('button.m-vfull')?.getAttribute('aria-pressed') === 'true'"))
+        target.adb("shell", "input", "keyevent", "BACK")
+        until("Android back left Parseh's fullscreen player", lambda: page.js(
+            "!document.documentElement.classList.contains('m-vfullon')"))
+        print("PASS: Android tap expanded the real player and back closed it", flush=True)
         # The upstream player skips the native request when Android already owns the screen.
         page.js("document.documentElement.requestFullscreen()")
         until("native WebView custom fullscreen", lambda: page.js("document.fullscreenElement===document.documentElement"))

@@ -87,15 +87,12 @@ def exports(target, page, stack, tmp, reclaim=False):
     page.js("""const a=document.createElement('a'); a.href='/settings/api/backups/settings';
                document.body.append(a); a.click(); a.remove(); true""")
     find_control(target, "Save")
-    # Select the proposed name explicitly; a hardware keyboard can leave this editor unfocused.
     tree = ET.fromstring(target.adb("shell", "cat", "/data/local/tmp/parseh-saf.xml"))
     editor = next(row for row in tree.iter("node") if row.get("class") == "android.widget.EditText")
-    proposed = editor.get("text")
-    assert proposed.startswith("parseh-settings-backup-") and proposed.endswith(".zip"), proposed
-    tap(target, proposed)
-    name = token + ".zip"
-    target.adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-    target.adb("shell", "input", "text", name)
+    name = editor.get("text")
+    assert re.fullmatch(r"parseh-settings-backup-\d{8}-\d{4}\.zip", name), name
+    assert name not in target.adb("shell", "ls", "-1", "/sdcard/Download").splitlines(), name
+    stack.callback(target.adb, "shell", "rm", "-f", "/sdcard/Download/" + name, check=False)
     if reclaim:
         kill_while_picking(target, pid)
     tap(target, "Save")

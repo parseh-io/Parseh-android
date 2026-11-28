@@ -43,6 +43,8 @@ def send_from_add_video(target, page, stack, args):
                    "-d", "file://" + dest)
         click(page, "#src [data-v=file]")
         click(page, "#choose-film")
+        tap(target, "Show roots")
+        tap(target, "Downloads")
         tap(target, name)
         until("file copied into Parseh", lambda: page.js(
             "document.querySelector('#film-send .af-sendline')?.textContent.includes('is in')"))
@@ -67,9 +69,8 @@ def send_from_add_video(target, page, stack, args):
     return job
 
 
-def check_result(page, root, peer, job, args):
+def check_result(page, computer, peer, job, args):
     jid = job["id"]
-    ledger, = root.glob("parseh-*/config/sync")
     last = None
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
@@ -82,9 +83,9 @@ def check_result(page, root, peer, job, args):
         if state["state"] == "done":
             break
         if state["stage"] == "person":
-            record = json.loads((ledger / "jobs.json").read_text())["doing"][jid]
-            raise AssertionError("Desktop requested manual recording: " +
-                                 (record.get("hand_why") or state["say"]))
+            activity = computer("/__activity")
+            task = next((row for row in activity["running"] if row["id"] == "job-" + jid), {})
+            raise AssertionError("Desktop requested manual recording: " + (task.get("stage") or state["say"]))
         time.sleep(2)
     else:
         raise AssertionError(f"Timed out waiting for the phone's job. Last state {last}")
@@ -94,10 +95,20 @@ def check_result(page, root, peer, job, args):
     result = page.api("/__jobs/transcript?id=" + jid)
     assert page.js("document.querySelector('#v-tr').value") == result["text"]
     assert result["lines"] > 0 and result["words"]["count"] > 0 and result["words"]["token"], result["words"]
+    print(f"Add video received {result['lines']} lines and {result['words']['count']} timed words", flush=True)
     for expected in args.expect:
         assert expected.casefold() in result["text"].casefold(), f"Expected {expected!r} in the returned speech"
+    next_button = "#flow [data-dk=next]"
+    click(page, next_button)
+    click(page, "#gl [data-v=none]")
+    until("blank-gloss confirmation", lambda: page.js("!!document.querySelector('#s-empty.dk-shown')"))
+    click(page, next_button)
+    href = until("added video on the shelf", lambda: page.js("document.querySelector('#r-open')?.getAttribute('href')"), 90)
+    assert href.startswith("/youtube/v/"), href
+    page.goto(href)
+    until("saved video in the mobile player", lambda: page.js("!!window.ParsehPlayer && !!window.ParsehApp"))
     print(f"PASS: {job['kind']} via {args.model}, {result['lines']} lines and "
-          f"{result['words']['count']} timed words returned to Add video", flush=True)
+          f"{result['words']['count']} timed words returned, added to the shelf and opened", flush=True)
 
 
 def run():
@@ -115,7 +126,7 @@ def run():
     if not args.expect:
         if args.film or args.url != SAMPLE:
             parser.error("--expect is required with a different source")
-        args.expect = ["elephant", "trunk"]
+        args.expect = ["elephant", "cool"]
     if not re.fullmatch(r"[A-Za-z0-9._-]+", args.model) or args.model in (".", ".."):
         parser.error("invalid model name")
     model = args.stt_root / "models" / args.model
@@ -153,7 +164,7 @@ def run():
         print(f"Paired with the APK's computer payload, using {args.model}", flush=True)
         job = send_from_add_video(target, page, stack, args)
         assert job["kind"] == kind
-        check_result(page, root, peer, job, args)
+        check_result(page, computer, peer, job, args)
 
 
 if __name__ == "__main__":

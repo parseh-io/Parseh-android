@@ -4,7 +4,7 @@ Parseh runs on the phone or tablet. Its mobile pages, studio, exercises, readers
 
 ## Build a development APK
 
-Use JDK 21, host Python 3.12, the Android SDK platform 37.0 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` for the build machine. On an x86-64 Linux build host, build the native wheelhouse once, or unpack the verified wheelhouse for the version into `build/wheels`. The wheel build uses Android NDK 27.3.13750724 and Rust. [Native dependencies and build prerequisites](docs/embedding.md)
+Use JDK 21, host Python 3.12, the Android SDK platform 37.0 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` for the build machine. On an x86-64 Linux build host, build the native wheelhouse once, or unpack the verified wheelhouse for the version into `build/wheels`. The wheel build uses Android NDK 27.3.13750724 and Rust. [Native dependencies and build prerequisites](docs/embedding.md) · [Download the build 1 wheelhouse, checksum and sources](https://github.com/parseh-io/Parseh-android/releases/tag/wheels-cp312-1)
 
 ```sh
 tools/wheels/build.sh build/wheels

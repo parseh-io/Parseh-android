@@ -133,6 +133,16 @@ jobs:
         with:
           name: acceptance-apks
           path: apks
+      - uses: actions/download-artifact@v4
+        if: inputs.variant != 'development'
+        with:
+          name: unsigned-primary
+          path: unsigned
+      - uses: android-actions/setup-android@v3
+        if: inputs.variant != 'development'
+        with:
+          packages: build-tools;37.0.0
+          log-accepted-android-sdk-licenses: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -161,6 +171,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         env:
+          RELEASE_INPUTS: ${{ inputs.variant != 'development' }}
           ORIENTATION: ${{ matrix.orientation }}
           DENY_NOTIFICATIONS: ${{ matrix.profile == 'pixel_7' && matrix.orientation == 'sideways' }}
         with:
@@ -169,6 +180,7 @@ jobs:
           arch: x86_64
           profile: ${{ matrix.profile }}
           emulator-port: 5554
+          emulator-options: -no-window -no-boot-anim -no-snapshot -noaudio -gpu software -feature -Vulkan
           script: bash .github/workflows/run-acceptance.sh
 
   candidate:
