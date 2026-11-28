@@ -59,9 +59,8 @@ class Target:
     def pid(self):
         return self.adb("shell", "pidof", APP, check=False)
 
-    def open(self, fullscreen=False):
-        window = ["--windowingMode", "1"] if fullscreen else []
-        self.adb("shell", "am", "start", "-W", *window, "-n", APP + "/.MainActivity",
+    def open(self):
+        self.adb("shell", "am", "start", "-W", "-n", APP + "/.MainActivity",
                  "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
         until("Parseh activity in the foreground", lambda: any(
             ("topResumedActivity" in row or "mResumedActivity" in row) and APP + "/.MainActivity" in row
@@ -227,27 +226,52 @@ def edit_and_restore(target, page, stack):
     target.adb("shell", "input", "keyevent", "BACK")
     until("back consumed by sheet", lambda: not page.js("!!document.querySelector('.ae-moresheet.dk-in')"))
     assert page.js("location.pathname") == path
-    def task_mode():
-        for line in target.adb("shell", "dumpsys", "activity", "activities").splitlines():
-            if "* Task{" in line and APP + " " in line and "visible=true" in line:
-                mode = re.search(r"\bmode=([\w-]+)", line)
-                if mode:
-                    return mode.group(1)
+    def task_id(mode):
+        dump = target.adb("shell", "dumpsys", "activity", "activities")
+        for line in dump.splitlines():
+            if ("* Task{" in line and APP + " " in line and "visible=true " in line and
+                    "mode=" + mode + " " in line):
+                match = re.search(r"\s#(\d+)\s", line)
+                if match:
+                    return match.group(1)
 
-    area = page.js("innerWidth * innerHeight")
+    initial_task = until("visible full-screen editor task", lambda: task_id("fullscreen"))
+    viewport = page.js("[innerWidth, innerHeight]")
+    area = viewport[0] * viewport[1]
+    split_viewport = None
+    response = None
     target.adb("shell", "am", "start", "-f", "0x14000000", "-n", SENDER + "/.ReaderActivity",
                "--es", "scenario", "split")
     try:
-        until("Android placed Parseh in split screen", lambda: task_mode() == "multi-window")
+        until("Android placed the editor task in split screen", lambda: task_id("multi-window") == initial_task)
         until("split-screen viewport", lambda: page.js("innerWidth * innerHeight") < area)
-        split_area = page.js("innerWidth * innerHeight")
+        split_viewport = page.js("[innerWidth, innerHeight]")
         assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
+        # Keep the actual task hosting the editor when SystemUI dismantles the split pair.
+        response = target.adb("shell", "dumpsys", "activity", "service", "SystemUIService",
+                              "WMShell", "splitscreen", "exitSplitScreen", initial_task)
+        until("SystemUI restored the original editor task to fullscreen",
+              lambda: task_id("fullscreen") == initial_task)
+        until("expanded editor after leaving split screen", lambda:
+              page.js("!document.hidden && innerWidth * innerHeight") > split_viewport[0] * split_viewport[1])
+        assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
+    except Exception as error:
+        error.add_note(f"Parseh task {initial_task}; initial viewport={viewport}, split viewport={split_viewport}, "
+                       f"SystemUI exit reply={response!r}")
+        try:
+            state = page.js("[location.pathname, document.hidden, innerWidth, innerHeight, window.__rotationMarker]")
+            tasks = target.adb("shell", "dumpsys", "activity", "activities")
+            focus = target.adb("shell", "dumpsys", "window", "windows")
+            rows = [line.strip() for line in tasks.splitlines()
+                    if "* Task{" in line or "topResumedActivity=" in line]
+            rows.extend(line.strip() for line in focus.splitlines()
+                        if "mCurrentFocus=" in line or "mFocusedApp=" in line)
+            error.add_note("WebView and Android windows at failure: " + repr(state) + "\n" + "\n".join(rows))
+        except Exception as diagnostic_error:
+            error.add_note("Window diagnostics unavailable: " + str(diagnostic_error))
+        raise
     finally:
         target.adb("shell", "am", "force-stop", SENDER)
-    target.open(fullscreen=True)
-    until("Android restored Parseh's full-screen task", lambda: task_mode() == "fullscreen")
-    until("expanded editor after leaving split screen", lambda: page.js("!document.hidden && innerWidth * innerHeight") > split_area)
-    assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
     target.adb("shell", "settings", "put", "system", "user_rotation", str(old))
     print("PASS: edit survived rotation and split screen without reload and Android back closed the sheet", flush=True)
 
