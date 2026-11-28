@@ -4,21 +4,38 @@ The installed-app tests on 28 November 2026 used the public Parseh a0.7.1 releas
 
 | Tested artifact | Bytes | SHA-256 |
 |---|---:|---|
-| Final debug APK, with the offline Chinese segmentation model | 178,131,935 | `9554d2b07b4238239f69c5c2de89c78ad985897ee9736b79760fe26418ba7085` |
+| Tagged debug APK | 178,131,855 | `fba6803ad2a0dbbbe0cd9c05bd73abdd0ef937d3de6fecd0e4250805a77734a5` |
+| Tagged unsigned release APK, identical in two independent local builds | 177,103,009 | `a345f163ef166945d39a3ae5fc1a664438add661237314f4013e7b7ab2a49343` |
+| Pre-tag matrix debug APK, with the offline Chinese segmentation model | 178,131,935 | `9554d2b07b4238239f69c5c2de89c78ad985897ee9736b79760fe26418ba7085` |
 | Initial debug APK, which also carried the optional part-of-speech model | 219,556,253 | `c6706f8bfe0fa696a16910d983e1aad8dbf180e04b3537a8ea54150d433d3f5d` |
 | Bundled `assets/parseh.zip` | 23,447,619 | `ed79a9f9c32e7631eb9287d3b6d7556de1314b6f0cfdb606d67f4841008416ff` |
 
-Both emulators ran the Google APIs x86_64 Android 36 image with System WebView 133.0.6943.137. The Pixel 7 profile used 1080 × 2400 pixels at 420 dpi. The Pixel Tablet profile used 2560 × 1600 pixels at 320 dpi.
+Both device profiles ran the Google APIs x86_64 Android 36 image with System WebView 133.0.6943.137. The Pixel 7 profile used 1080 × 2400 pixels at 420 dpi. The Pixel Tablet profile used 2560 × 1600 pixels at 320 dpi.
 
 The browser checks open the mobile hub, shelves, add flows, studio prompt, exercises, Review later, licences, the guide and each section listed by the installed Settings page. They follow the books and videos redirects, try the browser installation and offline-library links, and open browser-only URLs directly. Content checks use imported fixtures to open the book reader, note editors, studio document, exercise editor, study and cram views, film player and video channel. [Android acceptance runner](../tests/android/acceptance.py) · [Content tests](../tests/android/imports.py)
 
 ## Installed release results
 
-The final APK opened the keyed hub in all four phone/tablet and portrait/landscape combinations. Each preserved a draft through rotation, split screen, process reclamation and APK replacement. The sideways tablet also imported all four content types, opened the imported channel, paired with the computer, synced documents both ways, fetched and removed heavy content, and received a notification after a headless WorkManager job. Its microphone returned audio and its camera produced a readable JPEG.
+The Android tag `android-a0.7.1-1` identifies commit `a318d5f1bf9f02ad90bcb36dcee3875bf4499c38`. The tagged unsigned APK passed ZIP and ELF alignment checks for all 226 native libraries. Replaying a storage upgrade preserved the user's data. [Android tag](https://github.com/parseh-io/parseh-android/tree/android-a0.7.1-1)
 
-The initial tablet and final upright phone runs reproduced an intermittent failure when importing Markdown. The system picker returned the file, then the released document page rejected it inside `sendFile` while looking up its first pending upload. Other runs imported the same file, inserted a photo and saved the document. [Upstream observations](validation.md)
+GitHub built the tagged unsigned APK twice, compared the builds successfully and prepared a signing draft. All four installed-device jobs failed in that first run. The first retest verified the original candidate artifacts and passed the sideways phone and tablet jobs. Both upright jobs failed, so the retest did not issue an accepted-candidate record. [Tag build](https://github.com/parseh-io/parseh-android/actions/runs/46168999959) · [First artifact retest](https://github.com/parseh-io/parseh-android/actions/runs/46170114010)
 
-The emulator's default software graphics setting used Vulkan. Two local emulator processes crashed during video checks. The acceptance workflow now selects the software renderer explicitly and disables Vulkan. Local reruns with that configuration played the imported film and continued to paired sync.
+A second retest used Android SystemUI’s split-screen exit and the original tagged artifacts. The upright phone passed all checks. The sideways tablet failed Markdown import after the system picker returned its file. Both the upright tablet and sideways phone passed the player’s fullscreen and Back controls, then timed out in the separate synthetic WebView fullscreen exit. These failures kept the publication gate closed. [Second artifact retest](https://github.com/parseh-io/Parseh-android/actions/runs/46170720747)
+
+Each of the four local configurations opened the keyed hub and preserved the editor draft through rotation, split screen, process reclamation and APK replacement.
+
+The hosted sideways phone exposed a test that tried to leave split screen by relaunching Parseh. The revised test asks Android SystemUI to exit split screen with the editor's original task on top. On the tagged APK, upright and sideways Pixel 7 runs retained the task ID, WebView document marker and edited text, and regained a larger visible viewport. [Android SystemUI split-screen command](https://android.googlesource.com/platform/frameworks/base/+/fc990b40b47dc6df666f56c1b080a8a1f991a372/libs/WindowManager/Shell/src/com/android/wm/shell/splitscreen/SplitScreenShellCommandHandler.java)
+
+| Device | Local installed-app result |
+|---|---|
+| Pixel 7 upright | The pre-tag matrix APK passed the combined suite except for the intermittent Markdown import. A focused retry imported the same file, added a photograph and saved the edited document. |
+| Pixel 7 sideways | The tagged debug APK passed the complete combined suite, including five content fixtures, two-way sync, fetch and removal, and the first-job notification refusal. The picker test swiped within the list, clear of the system Home gesture. A separate run passed both exports after process death in the save sheet and verified the shared file in an independent app. |
+| Pixel Tablet upright | The pre-tag matrix APK passed the complete combined suite, including notification grant, delivery and tap destination. |
+| Pixel Tablet sideways | The tagged debug APK passed content imports, channel navigation, paired sync, heavy-file fetch and removal, background jobs and notification, microphone recording and camera capture. A separate tagged run passed local film playback, native fullscreen, themes, keyboard resizing and recovery after engine reclamation. Local emulator failures affected the combined run and focused teardown. |
+
+Both phone orientations and the initial tablet run reproduced an intermittent failure when importing Markdown. The system picker returned the file, then the released document page rejected it inside `sendFile` while looking up its first pending upload. When the phone declined notification permission, the completed job appeared in **Settings → Work sent to a computer** after reopening. The unrelated Books page acknowledged the completion without a visible activity indicator. [Upstream observations](validation.md)
+
+Two local emulator processes crashed during video checks with Vulkan enabled. The acceptance workflow now selects software graphics explicitly and disables Vulkan. A tagged sideways tablet run with that setting still lost the emulator process after the camera check. On a fresh tablet using host OpenGL, the tagged APK passed the focused camera, microphone, player, native fullscreen, appearance, keyboard and engine recovery assertions. ADB disconnected during cleanup before it could uninstall the test APK.
 
 ## Computer recording and transcription
 

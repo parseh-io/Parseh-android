@@ -47,6 +47,10 @@ The final clean two-ABI development APK with the mobile wheel set and both model
 
 A full development install on an Android 16 x86-64 emulator with 16 KiB pages, after initial startup and pairing, occupied 247,616 KiB under `no_backup/`, including the 64,928 KiB writable Parseh tree. Android also reported 80,020 KiB under `files/` and 552 KiB of cache. These are allocated storage figures from `du -sk` on the development build before the final MuPDF packaging adjustment. The signed download size will be measured against the published release.
 
+## Memory during offline Chinese segmentation
+
+The tagged Android 16 probes passed server startup, signing identity, JPEG, HEIC, PDF-to-SVG and Chinese segmentation on the hosted phone, tablet and 16 KiB emulator. A repeat on the default 2,560 MB 16 KiB emulator ended during Chinese segmentation. Android recorded a low-memory kill of the foreground probe at 535 MiB RSS. A fresh local emulator with the same Android image completed all six checks. The same hosted 16 KiB profile with 4 GiB of RAM subsequently passed all six, including Chinese segmentation. Users of memory-constrained devices may encounter this during Chinese analysis. [Tagged native checks](https://github.com/parseh-io/Parseh-android/actions/runs/46169204718) · [Memory-pressure diagnostic](https://github.com/parseh-io/Parseh-android/actions/runs/46170848053) · [4 GiB comparison](https://github.com/parseh-io/Parseh-android/actions/runs/46171419508)
+
 ## Needs from Parseh
 
 The Android wheel recipes, model installation and feature checks live here. They require no changes to Parseh. Limited development builds expose Parseh's own HEIC refusal (`markdown/app/store.py`, `missing_package_words`) and Chinese analyzer guidance (`lib/segmenter.py`, `why_not`), which direct people to desktop install/update settings. Any mobile wording for those paths belongs in Parseh. The Android release uses the published a0.7.1 zip and its checksum. It includes the offline segmentation model. The optional part-of-speech weights used in the development measurements above have no documented redistribution grant. [Source and model notices](native-sources.md)
