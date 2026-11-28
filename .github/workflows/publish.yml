@@ -46,6 +46,9 @@ jobs:
           path: source
           persist-credentials: false
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
       - run: sdkmanager 'build-tools;37.0.0'
       - name: Verify the installed identity, signing certificate, and tested bytes
         run: |
