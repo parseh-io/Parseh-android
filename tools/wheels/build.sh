@@ -50,4 +50,4 @@ for package in "${packages[@]}"; do
 done
 cp "$work/published/"*.whl "$output/"
 mkdir -p "$output/models"
-cp "$work/models/"*.zip "$output/models/"
+cp "$work/models/spacy_ontonotes.zip" "$output/models/"

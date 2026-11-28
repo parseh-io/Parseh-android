@@ -3,16 +3,11 @@
 set -euo pipefail
 
 wheelhouse="$RUNNER_TEMP/wheelhouse"
-if [[ -n "${WHEELS_URL:-}" ]]; then
-    [[ "$WHEELS_URL" == https://* && "$WHEELS_SHA256" =~ ^[0-9a-f]{64}$ ]]
-    archive="$RUNNER_TEMP/wheelhouse.zip"
-    curl --fail --location --proto '=https' --proto-redir '=https' --output "$archive" "$WHEELS_URL"
-    printf '%s  %s\n' "$WHEELS_SHA256" "$archive" | sha256sum --check --strict
-    unzip -q "$archive" -d "$wheelhouse"
-else
-    sdkmanager 'ndk;27.3.13750724'
-    tools/wheels/build.sh "$wheelhouse"
-fi
-for model in postag spacy_ontonotes; do
-    test -s "$wheelhouse/models/$model.zip"
-done
+archive="$RUNNER_TEMP/wheelhouse.zip"
+url=$(jq -er .url gradle/wheelhouse.lock)
+digest=$(jq -er .sha256 gradle/wheelhouse.lock)
+[[ "$url" == https://* && "$digest" =~ ^[0-9a-f]{64}$ ]]
+curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --output "$archive" "$url"
+printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
+unzip -q "$archive" -d "$wheelhouse"
+test -s "$wheelhouse/models/spacy_ontonotes.zip"

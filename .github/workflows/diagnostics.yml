@@ -77,9 +77,6 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
       - name: Stage Android wheels and models
         if: matrix.probe == 'Packages'
-        env:
-          WHEELS_URL: ${{ vars.ANDROID_WHEELS_URL }}
-          WHEELS_SHA256: ${{ vars.ANDROID_WHEELS_SHA256 }}
         run: bash .github/workflows/stage-wheels.sh
       - name: Assemble the package probe
         if: matrix.probe == 'Packages'

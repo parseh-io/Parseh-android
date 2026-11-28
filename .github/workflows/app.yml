@@ -29,8 +29,6 @@ jobs:
     env:
       SOURCE_DATE_EPOCH: '0'
       PYTHONHASHSEED: '0'
-      WHEELS_URL: ${{ vars.ANDROID_WHEELS_URL }}
-      WHEELS_SHA256: ${{ vars.ANDROID_WHEELS_SHA256 }}
       DEVELOPMENT: ${{ inputs.variant == 'development' }}
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +43,6 @@ jobs:
           else
             test -z "$PARSEH_COMMIT"
             jq -e '.sha256 | type == "string" and test("^[0-9a-f]{64}$")' parseh.lock
-            test -n "$WHEELS_URL"
           fi
       - uses: actions/checkout@v4
         if: inputs.variant == 'development'
@@ -169,3 +166,48 @@ jobs:
           profile: ${{ matrix.profile }}
           emulator-port: 5554
           script: bash .github/workflows/run-acceptance.sh
+
+  candidate:
+    name: Prepare tagged draft for owner signing
+    if: github.ref_type == 'tag' && inputs.variant != 'development'
+    needs: compare
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    concurrency: android-release-${{ github.ref_name }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-primary
+          path: candidate
+      - run: sdkmanager 'build-tools;37.0.0'
+      - name: Create a draft for these compared bytes
+        run: |
+          set -euo pipefail
+          apk=candidate/app-release-unsigned.apk
+          python3 tools/release_apk.py "$TAG" "$apk"
+          digest=$(sha256sum "$apk" | cut -d' ' -f1)
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          version=$(jq -r .version parseh.lock)
+          {
+            printf 'Parseh %s for Android phones and tablets. Android 8 or later, arm64-v8a or x86_64.\n\n' "$version"
+            printf '[Android source and validation](%s/tree/%s/docs) · [Parseh source](https://github.com/parseh-io/Parseh/releases/tag/%s) · [Dependency sources and notices](%s/blob/%s/docs/native-sources.md)\n\n' "$repo_url" "$TAG" "$version" "$repo_url" "$TAG"
+            printf 'Candidate run: %s\nUnsigned SHA-256: %s\n' "$GITHUB_RUN_ID" "$digest"
+          } > "$RUNNER_TEMP/notes.md"
+          if existing=$(gh release view "$TAG" --json isDraft,assets,body 2>/dev/null); then
+            jq -e '.isDraft' <<< "$existing" >/dev/null
+            if jq -e '(.assets | length) > 0' <<< "$existing" >/dev/null; then
+              jq -e --arg line "Unsigned SHA-256: $digest" '.body | split("\n") | index($line) != null' <<< "$existing" >/dev/null
+              exit 0
+            fi
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" --verify-tag --draft --title "Parseh for Android $version (${TAG##*-})" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

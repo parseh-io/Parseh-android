@@ -15,10 +15,11 @@ if __name__ == "__main__":
     parser.add_argument("--assets", required=True, type=Path)
     args = parser.parse_args()
     dest = args.assets / "models"
-    if not args.wheelhouse:
-        for name in MODELS:
-            (dest / (name + ".zip")).unlink(missing_ok=True)
-    else:
+    expected = {name + ".zip" for name in MODELS} if args.wheelhouse else set()
+    for previous in dest.glob("*.zip"):
+        if previous.name not in expected:
+            previous.unlink()
+    if args.wheelhouse:
         dest.mkdir(parents=True, exist_ok=True)
         for name, want in MODELS.items():
             path = args.wheelhouse / "models" / (name + ".zip")

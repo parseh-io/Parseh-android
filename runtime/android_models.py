@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Install the two pinned pkuseg model assets into the layout its Android wheel expects."""
+"""Install the pinned pkuseg segmentation model into the layout its Android wheel expects."""
 import hashlib
 import os
 from pathlib import Path
@@ -11,7 +11,6 @@ import zipfile
 # Published by spacy-pkuseg 1.0.1 in spacy_pkuseg/config.py.
 MODELS = {
     "spacy_ontonotes": "b216e7f92de7ae285aeab8feba2faa8ea8216e5995ff6fb3d391cc8356db1bfe",
-    "postag": "afdf15f4e39bc47a39be4c37e3761b0c8f6ad1783f3cd3aff52984aebc0a1da9",
 }
 
 

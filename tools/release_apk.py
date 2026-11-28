@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Verify a tagged Android release before and after owner signing."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(stream):
+    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sdk(tool, *args):
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    executable = Path(home, "build-tools", "37.0.0", tool) if home else tool
+    return subprocess.check_output([str(executable), *map(str, args)], text=True)
+
+
+def check_unsigned(apk, tag):
+    lock = json.loads((ROOT / "parseh.lock").read_text())
+    match = re.fullmatch("android-" + re.escape(lock["version"]) + r"-([1-9][0-9]*)", tag)
+    if not match:
+        raise ValueError("The tag must match the Parseh lock and Android build number.")
+    version = match[1]
+    identity = f"package: name='io.parseh.app' versionCode='{version}' versionName='{lock['version']} ({version})'"
+    manifest = sdk("aapt", "dump", "badging", apk).splitlines()
+    if not manifest[0].startswith(identity + " ") or "application-debuggable" in manifest:
+        raise ValueError("The candidate must carry the tagged release identity and build type.")
+    sdk("zipalign", "-c", "-P", "16", "4", apk)
+    with zipfile.ZipFile(apk) as archive, archive.open("assets/parseh.zip") as payload:
+        if digest(payload) != lock["sha256"]:
+            raise ValueError("The APK contains a different Parseh payload.")
+
+
+def verify_signed(unsigned, signed, expected_cert=None):
+    sdk("zipalign", "-c", "-P", "16", "4", signed)
+    info = sdk("apksigner", "verify", "--min-sdk-version", "26", "--verbose", "--print-certs", signed)
+    certs = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$", info, re.M)
+    if len(certs) != 1 or "CN=Android Debug" in info or "Verified using v2 scheme (APK Signature Scheme v2): true" not in info:
+        raise ValueError("Use the owner's single release certificate and enable APK Signature Scheme v2.")
+    fingerprint = certs[0].lower()
+    if expected_cert is not None and expected_cert.lower().replace(":", "") != fingerprint:
+        raise ValueError("The signed APK does not match the registered owner certificate.")
+    with zipfile.ZipFile(unsigned) as original, zipfile.ZipFile(signed) as candidate:
+        names = original.namelist()
+        if names != candidate.namelist() or len(set(names)) != len(names):
+            raise ValueError("Signing changed the APK entries. Use the documented v2 signing command.")
+        for name in names:
+            with original.open(name) as left, candidate.open(name) as right:
+                if digest(left) != digest(right):
+                    raise ValueError(f"Signing changed {name}.")
+    return fingerprint
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tag")
+    parser.add_argument("unsigned", type=Path)
+    parser.add_argument("--signed", type=Path)
+    parser.add_argument("--cert", help="Registered public SHA-256 certificate fingerprint")
+    args = parser.parse_args()
+    check_unsigned(args.unsigned, args.tag)
+    if args.signed:
+        print(verify_signed(args.unsigned, args.signed, args.cert))
+
+
+if __name__ == "__main__":
+    main()

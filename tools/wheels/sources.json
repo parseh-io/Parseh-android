@@ -85,11 +85,6 @@
     "sha256": "b216e7f92de7ae285aeab8feba2faa8ea8216e5995ff6fb3d391cc8356db1bfe"
   },
   {
-    "path": "models/postag.zip",
-    "url": "https://github.com/lancopku/pkuseg-python/releases/download/v0.0.16/postag.zip",
-    "sha256": "afdf15f4e39bc47a39be4c37e3761b0c8f6ad1783f3cd3aff52984aebc0a1da9"
-  },
-  {
     "path": "published/cffi-1.17.1-1-cp312-cp312-android_24_arm64_v8a.whl",
     "url": "https://chaquo.com/pypi-13.1/cffi/cffi-1.17.1-1-cp312-cp312-android_24_arm64_v8a.whl",
     "sha256": "c0cfaa67fb5ea65c3276fe202920d7810bf74aafae96dc81815b07c3fdb6025f"

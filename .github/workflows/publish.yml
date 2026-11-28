@@ -1,0 +1,59 @@
+name: Publish tested Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Android tag of the owner-signed draft
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    concurrency: android-release-${{ inputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+    steps:
+      - name: Identify the signed draft and its CI build
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^android-[[:alnum:]._-]+-[1-9][0-9]*$ && "$CERT" =~ ^[[:xdigit:]]{64}$ ]]
+          gh release view "$TAG" --json isDraft,isPrerelease,assets,body > draft.json
+          jq -e '.isDraft and (.isPrerelease | not) and ([.assets[].name] | sort == ["parseh-android.apk", "parseh-android.apk.sha256"])' draft.json >/dev/null
+          run=$(jq -r .body draft.json | sed -nE 's/^Candidate run: ([0-9]+)$/\1/p')
+          [[ "$run" =~ ^[0-9]+$ ]]
+          commit=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          workflow=$(gh api "repos/$GH_REPO/actions/workflows/app.yml" --jq .id)
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg commit "$commit" --arg tag "$TAG" --argjson workflow "$workflow" \
+            '.head_sha == $commit and .head_branch == $tag and .workflow_id == $workflow and .conclusion == "success"' >/dev/null
+          gh run download "$run" -n unsigned-primary -D unsigned
+          gh release download "$TAG" -p 'parseh-android.apk*' -D signed
+          echo "CANDIDATE_COMMIT=$commit" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_COMMIT }}
+          path: source
+          persist-credentials: false
+      - run: sdkmanager 'build-tools;37.0.0'
+      - name: Verify the installed identity, signing certificate, and tested bytes
+        run: |
+          python3 source/tools/release_apk.py "$TAG" unsigned/app-release-unsigned.apk --signed signed/parseh-android.apk --cert "$CERT"
+          cd signed
+          sha256sum parseh-android.apk | cmp - parseh-android.apk.sha256
+      - name: Publish the two validated assets at the stable download URL
+        run: |
+          # Check the asset IDs and server-calculated hashes again before promotion.
+          gh release view "$TAG" --json isDraft,assets | jq -e --slurpfile saved draft.json \
+            '.isDraft and ([.assets[] | [.id,.digest]] | sort) == ([$saved[0].assets[] | [.id,.digest]] | sort)' >/dev/null
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
