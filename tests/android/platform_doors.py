@@ -57,8 +57,16 @@ def native_video_fullscreen(target, page, video):
         nonlocal focused_since, confirmed
         focus = window_focus()
         if "ImmersiveModeConfirmation" in focus:
-            tap(target, "Got it")
-            confirmed = True
+            focused_since = None
+            # SystemUI may dismiss the tutorial between the focus query and its accessibility dump.
+            try:
+                point = find_control(target, "Got it", timeout=2)
+            except AssertionError:
+                return False
+            if "ImmersiveModeConfirmation" in window_focus():
+                target.adb("shell", "input", "tap", *map(str, point))
+                confirmed = True
+            return False
         if APP not in focus or ".MainActivity" not in focus:
             focused_since = None
             return False

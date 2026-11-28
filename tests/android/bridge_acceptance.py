@@ -8,18 +8,23 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 
+def ui_tree(target):
+    xml = target.adb("shell", "uiautomator dump /data/local/tmp/parseh-saf.xml >/dev/null "
+                     "&& cat /data/local/tmp/parseh-saf.xml", check=False)
+    return ET.fromstring(xml) if xml.startswith("<?xml") else None
+
+
 def find_control(target, label, timeout=25):
     end = time.monotonic() + timeout
     labels = []
     while time.monotonic() < end:
         # Android UIAutomator inspects the native picker as well as the WebView.
-        xml = target.adb("shell", "uiautomator dump /data/local/tmp/parseh-saf.xml >/dev/null "
-                                 "&& cat /data/local/tmp/parseh-saf.xml", check=False)
-        if not xml.startswith("<?xml"):
+        tree = ui_tree(target)
+        if tree is None:
             continue
-        tree = ET.fromstring(xml)
         labels = []
         list_view = scroll_area = None
+        tile_center = None
         for node in tree.iter("node"):
             texts = [node.get("text") or "", node.get("content-desc") or ""]
             labels.extend(t for t in texts if t)
@@ -31,7 +36,12 @@ def find_control(target, label, timeout=25):
             file_tile = "." in label and (node.get("content-desc") or "").startswith(label + ", ")
             if node.get("enabled") == "true" and (file_tile or any(value.casefold() == label.casefold() for value in texts)):
                 x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get("bounds")))
-                return (x1 + x2) // 2, (y1 + y2) // 2
+                center = (x1 + x2) // 2, (y1 + y2) // 2
+                if not file_tile:
+                    return center
+                tile_center = center
+        if tile_center is not None:
+            return tile_center
         # Landscape grid thumbnails expose a separate Preview button while their names can
         # be clipped. List mode exposes the selectable rows even in a short window.
         if list_view is not None:
@@ -55,14 +65,44 @@ def tap(target, label, long=False):
         target.adb("shell", "input", "tap", x, y)
 
 
+def choose_backup(target, name):
+    from acceptance import APP
+    tap(target, name)
+    deadline = time.monotonic() + 25
+    labels = []
+    focus = ""
+    confirmed = False
+    while time.monotonic() < deadline:
+        windows = target.adb("shell", "dumpsys", "window", "displays")
+        focus = next((line.strip() for line in windows.splitlines() if "mCurrentFocus=" in line), "")
+        if APP + "/" in focus and ".MainActivity" in focus:
+            return
+        if ".documentsui/" in focus:
+            tree = ui_tree(target)
+            if tree is not None:
+                nodes = [node for node in tree.iter("node")
+                         if (node.get("package") or "").endswith(".documentsui")]
+                labels = [label for node in nodes for label in (node.get("text"), node.get("content-desc")) if label]
+                for node in nodes:
+                    action = (node.get("text") or node.get("content-desc") or "").casefold()
+                    if not confirmed and action in ("open", "select") and node.get("enabled") == "true":
+                        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get("bounds")))
+                        target.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                        confirmed = True
+                        break
+        time.sleep(.25)
+    raise AssertionError(f"Backup picker did not return {name}. Focus={focus}, "
+                         f"confirmation tapped={confirmed}, picker controls={labels}")
+
+
 def launch(page, expression):
     page.js("window.bridgeAnswer = null; (" + expression + ").then(value => window.bridgeAnswer={value}, "
             "error => window.bridgeAnswer={error:String(error)}); true")
 
 
-def answer(page):
+def answer(page, description="native bridge response"):
     from acceptance import until
-    result = until("native bridge response", lambda: page.js("window.bridgeAnswer"), 55)
+    result = until(description, lambda: page.js("window.bridgeAnswer"), 55)
     assert "error" not in result, result
     return result["value"]
 
@@ -202,11 +242,14 @@ def run(target, page, stack, tmp):
         assert z.testzip() is None and len(z.namelist()) > 0
     doc_url = "/studio/api/docs/" + doc_id
     assert page.api(doc_url, method="DELETE")["ok"]
-    launch(page, "ParsehApp.pickFile('application/zip', false).then(async ([f]) => "
-                 "(await fetch('/m/settings/api/backup-look?name=' + encodeURIComponent(f.name),"
-                 "{method:'POST', body:f})).json())")
-    tap(target, backup)
-    looked = answer(page)
+    launch(page, "ParsehApp.pickFile('application/zip', false).then(files => {"
+                 "window.pickedBackup = files[0]; return files.map(f => ({name:f.name, size:f.size})); })")
+    choose_backup(target, backup)
+    picked = answer(page, "bridge to return the selected backup File")
+    assert picked == [{"name": backup, "size": (tmp / backup).stat().st_size}], picked
+    launch(page, "fetch('/m/settings/api/backup-look?name=' + encodeURIComponent(window.pickedBackup.name),"
+                 "{method:'POST', body:window.pickedBackup}).then(r => r.json())")
+    looked = answer(page, "Parseh to inspect the selected backup ZIP")
     assert looked["ok"] and looked["token"], looked
     applied = page.api("/m/settings/api/backup-load", {"token": looked["token"], "replace": False})
     assert applied["ok"], applied
