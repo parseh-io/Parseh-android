@@ -1,0 +1,10 @@
+--- a/pillow_heif/_pillow_heif.c
++++ b/pillow_heif/_pillow_heif.c
+@@ -2,6 +2,7 @@
+ 
+ #include "Python.h"
+ #include "libheif/heif.h"
++#include "libheif/heif_properties.h"
+ #include "_ph_postprocess.h"
+ 
+ /* =========== Common stuff ======== */

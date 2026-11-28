@@ -1,0 +1,23 @@
+--- a/setup.py
++++ b/setup.py
+@@ -209,6 +209,9 @@
+ import zipfile
+ 
+ import pipcl
++
++os.environ["PIPCL_PYTHON_CONFIG"] = os.path.join(os.environ["RECIPE_DIR"], "python-config")
++os.environ["LD"] = os.environ["CXX"]
+ 
+ 
+ log = pipcl.log0
+@@ -700,8 +703,8 @@
+             add('b', f'{mupdf_build_dir}/libmupdf.so', to_dir)
+         else:
+             add('p', f'{mupdf_build_dir}/_mupdf.so', to_dir)
+-            add('b', pipcl.get_soname(f'{mupdf_build_dir}/libmupdfcpp.so'), to_dir)
+-            add('b', pipcl.get_soname(f'{mupdf_build_dir}/libmupdf.so'), to_dir)
++            add('b', pipcl.get_soname(f'{mupdf_build_dir}/libmupdfcpp.so'), 'chaquopy/lib/')
++            add('b', pipcl.get_soname(f'{mupdf_build_dir}/libmupdf.so'), 'chaquopy/lib/')
+             add('d', f'{mupdf_build_dir}/libmupdf-threads.a', f'{to_dir_d}/lib/')
+ 
+         if 'd' in PYMUPDF_SETUP_FLAVOUR:

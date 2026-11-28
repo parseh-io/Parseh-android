@@ -1,0 +1,13 @@
+--- a/setup.py
++++ b/setup.py
+@@ -430,7 +430,9 @@
+     run(f'cd {directory} && git diff')
+ 
+ 
+-mupdf_tgz = os.path.abspath( f'{__file__}/../mupdf.tgz')
++mupdf_tgz = os.path.join(os.environ['RECIPE_DIR'], 'build', '1.27.1', 'mupdf-1.27.1-source.tar.gz')
++if not os.path.isfile(mupdf_tgz):
++    raise FileNotFoundError(mupdf_tgz)
+ 
+ def get_mupdf_internal(out, location=None, local_tgz=None):
+     '''

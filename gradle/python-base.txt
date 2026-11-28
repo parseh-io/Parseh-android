@@ -1,0 +1,3 @@
+# Android wheels for the embedded Python 3.12 runtime.
+cryptography==42.0.8
+Pillow==11.0.0

@@ -1,0 +1,110 @@
+name: Android diagnostics
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      parseh_commit:
+        description: Full SHA of a public parseh-io/Parseh commit with the mobile contract
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  payload:
+    name: Host payload tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B -m unittest discover -s tests -v
+
+  emulator:
+    name: ${{ matrix.probe }} on ${{ matrix.profile }} (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [Playback, Packages]
+        profile: [pixel_7, pixel_tablet]
+        target: [google_apis]
+        include:
+          - probe: Packages
+            profile: pixel_7
+            target: google_apis_ps16k
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require a full Parseh commit ID
+        env:
+          PARSEH_COMMIT: ${{ inputs.parseh_commit }}
+        run: '[[ "$PARSEH_COMMIT" =~ ^[0-9a-f]{40}$ ]]'
+      - name: Check out the public Parseh revision
+        uses: actions/checkout@v4
+        with:
+          repository: parseh-io/Parseh
+          ref: ${{ inputs.parseh_commit }}
+          path: upstream
+          persist-credentials: false
+      - name: Check the mobile contract and stage source provenance
+        env:
+          PARSEH_COMMIT: ${{ inputs.parseh_commit }}
+        run: |
+          test "$(git -C upstream rev-parse HEAD)" = "$PARSEH_COMMIT"
+          test -f upstream/lib/appmode.py
+          test "$(cat upstream/VERSION)" = "$(jq -r '.version' parseh.lock)"
+          printf 'Parseh commit `%s`\n' "$PARSEH_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install SDK platform and build tools
+        run: |
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'build-tools;37.0.0'
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+      - name: Stage Android wheels and models
+        if: matrix.probe == 'Packages'
+        env:
+          WHEELS_URL: ${{ vars.ANDROID_WHEELS_URL }}
+          WHEELS_SHA256: ${{ vars.ANDROID_WHEELS_SHA256 }}
+        run: bash .github/workflows/stage-wheels.sh
+      - name: Assemble the package probe
+        if: matrix.probe == 'Packages'
+        run: ./gradlew --no-daemon :diagnostics:python:assembleDebug -PparsehCheckout="$GITHUB_WORKSPACE/upstream" -PprobeWheels="$RUNNER_TEMP/wheelhouse"
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on a fresh Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PROBE: ${{ matrix.probe }}
+          TARGET_IMAGE: ${{ matrix.target }}
+        with:
+          api-level: 36
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          emulator-port: 5554
+          script: bash .github/workflows/run-probe.sh
+      - name: Retain the instrumentation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.probe }}-${{ matrix.profile }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/probe-report.txt
+          if-no-files-found: ignore

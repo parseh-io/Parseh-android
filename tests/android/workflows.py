@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Acceptance checks across a real Android process, WorkManager and the paired desktop."""
+import hashlib
+import json
+import re
+import time
+from urllib.parse import quote
+import wave
+from xml.etree import ElementTree
+
+PACKAGE = "io.parseh.app"
+
+
+def eventually(what, check, timeout=90):
+    stop = time.monotonic() + timeout
+    while time.monotonic() < stop:
+        result = check()
+        if result:
+            return result
+        time.sleep(.65)
+    raise AssertionError("Timed out waiting for " + what)
+
+
+def check_holding(page, peer, root, token):
+    # A new local media unit on the temporary computer. Its ordinary pre-sync scan picks it up.
+    tree, = root.glob("parseh-*/VERSION")
+    name = "audio-" + token
+    target = tree.parent / "youtube/videos/english" / name
+    target.mkdir(parents=True)
+    (target / "video.json").write_text(json.dumps(dict(id=name, kind="audio", title=name, language="en")))
+    (target / "annotations.json").write_text('{"segments":[]}')
+    audio = target / "media.wav"
+    with wave.open(str(audio), "wb") as sound:
+        sound.setparams((1, 2, 8000, 8000, "NONE", ""))
+        sound.writeframes(bytes(16000))
+    digest = hashlib.sha256(audio.read_bytes()).digest()
+    owner = "video:english/" + name
+    status = "/m/holds/api/unit?owner=" + quote(owner)
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    def file_info():
+        return next((f for f in page.api(status).get("files", []) if f["inner"] == "media.wav"), None)
+    assert not eventually("media unit held without its sound", file_info)["here"]
+    page.api("/m/holds/api/fetch-files", {"unit": owner, "inners": ["media.wav"]})
+    eventually("sound fetched from the paired computer", lambda: file_info()["here"])
+    assert page.api("/m/holds/api/remove", {"owners": [owner]})["answers"][owner]["ok"]
+    assert not page.api(status)["here"]
+    assert hashlib.sha256(audio.read_bytes()).digest() == digest
+    page.api("/m/holds/api/fetch", {"owner": owner, "partner": peer, "whole": True})
+    eventually("removed unit fetched again", lambda: (file_info() or {}).get("here"))
+    print("PASS: held light, fetched media, removed only on device, fetched the computer’s copy again", flush=True)
+
+
+def permission(target, deny):
+    button = ":id/permission_deny_button" if deny else ":id/permission_allow_button"
+    accepted = {"don't allow", "deny", "not now"} if deny else {"allow"}
+    labels = []
+    def dialog_button():
+        xml = target.adb("shell", "uiautomator dump /data/local/tmp/parseh-dialog.xml >/dev/null "
+                                "&& cat /data/local/tmp/parseh-dialog.xml", check=False)
+        if "<hierarchy" not in xml:
+            return None
+        labels.clear()
+        for node in ElementTree.fromstring(xml).iter("node"):
+            text = (node.get("text") or node.get("content-desc") or "").strip()
+            if text:
+                labels.append(text)
+            in_prompt = "permissioncontroller" in node.get("package", "") or "packageinstaller" in node.get("package", "")
+            label = text.replace("’", "'").casefold()
+            if node.get("enabled") == "true" and (node.get("resource-id", "").endswith(button)
+                                                   or (in_prompt and label in accepted)):
+                return list(map(int, re.findall(r"\d+", node.get("bounds"))))
+    try:
+        a, b, c, d = eventually("Android notification permission on first sent job", dialog_button, 45)
+    except AssertionError as e:
+        activity = target.adb("shell", "dumpsys", "activity", "activities")
+        foreground = [line.strip() for line in activity.splitlines() if "topResumedActivity=" in line]
+        raise AssertionError(f"{e}. Foreground {foreground}. Android labels {labels[-20:]}") from e
+    target.adb("shell", "input", "tap", str((a+c)//2), str((b+d)//2))
+
+
+def scheduler_job(target):
+    listing = target.adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+    for line in listing.splitlines():
+        # Android 14+ includes the namespace between JOB and the uid/job-id pair.
+        job = re.match(r'\s*JOB (?:#|([^ :]+):)([^/ ]+)/(\d+):.*io\.parseh\.app/androidx\.work\.impl\.background\.systemjob\.SystemJobService', line)
+        if job:
+            return (["-n", job[1]] if job[1] else []) + [PACKAGE, job[3]]
+
+
+def check_job(target, page, stack, peer, computer, token, deny):
+    page.api("/settings/api/devices/switches", {"send": True})
+    computer("/settings/api/devices/switches", {"accept": False})
+    assert page.js("ParsehApp.setBackgroundSync('hourly-any')") == "hourly-any"
+    path = "/m/settings/jobs/"
+    return_page = "/m/books/" if deny else path
+    if deny:
+        page.goto(return_page)
+    title = "Android drawing " + token
+    markdown = "::::latex\n\\fbox{Android $x^2+y^2=1$}\n::::\n"
+    job = page.api("/__jobs/draw", dict(markdown=markdown, send_to=peer, title=title,
+                                        job_meta=dict(link=path, thing=title)))["job"]["id"]
+    if int(target.adb("shell", "getprop", "ro.build.version.sdk")) >= 33:
+        permission(target, deny)
+    target.adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    eventually("foreground server to stop", lambda: not target.adb("shell", "pidof", PACKAGE + ":engine", check=False))
+    computer("/settings/api/devices/switches", {"accept": True})
+    # Advance the periodic schedule on this emulator. Each execution still runs a real Worker.
+    # WorkManager independently checks wall-clock due time even when JobScheduler is forced.
+    # The suite requires a disposable emulator. Restore its original clock and network-time setting.
+    auto = target.adb("shell", "settings", "get", "global", "auto_time")
+    initial_time = int(target.adb("shell", "date", "+%s"))
+    started = time.monotonic()
+    def clock(epoch):
+        target.adb("shell", "cmd", "alarm", "set-time", str(int(epoch * 1000)))
+    def reset_clock():
+        clock(initial_time + time.monotonic() - started)
+        if auto == "null":
+            target.adb("shell", "settings", "delete", "global", "auto_time")
+        else:
+            target.adb("shell", "settings", "put", "global", "auto_time", auto)
+    target.adb("shell", "settings", "put", "global", "auto_time", "0")
+    stack.callback(reset_clock)
+    for attempt in range(6):
+        job_args = eventually("periodic WorkManager job", lambda: scheduler_job(target))
+        clock(initial_time + (attempt + 1) * 3700)
+        target.adb("shell", "cmd", "jobscheduler", "run", "-f", *job_args, check=False)
+        time.sleep(5)
+        eventually("headless sync to finish", lambda: not target.adb("shell", "pidof", PACKAGE + ":engine", check=False))
+        active = target.adb("shell", "dumpsys", "notification", "--noredact")
+        if deny:
+            assert "Drawings ready" not in active
+            saved = json.loads(target.adb("shell", "run-as", PACKAGE, "cat", "no_backup/parseh/config/sync/jobs.json"))
+            record = saved["asked"][job]
+            assert record.get("state") != "failed", record.get("reason")
+            if record.get("state") == "done":
+                assert not record.get("seen"), "worker hid the news after permission was refused"
+                break
+            continue
+        if job in active and "Drawings ready" in active:
+            break
+        if "Drawings not made" in active:
+            state = computer("/__jobs/state?id=" + job)
+            raise AssertionError("The paired computer could not render the drawing: " + str(state))
+    else:
+        raise AssertionError("Headless WorkManager did not announce the completed job")
+    if deny:
+        target.open()
+    else:
+        from bridge_acceptance import tap
+        target.adb("shell", "cmd", "statusbar", "expand-notifications")
+        tap(target, "Drawings ready")
+    page = target.page(stack)
+    eventually("correct mobile page after reopen", lambda: page.js("location.pathname") == return_page)
+    eventually("restarted server and WebView launch cookie", lambda: page.js(
+        "fetch('/__jobs/list').then(r => r.ok, () => false)"))
+    state = page.api("/__jobs/state?id=" + job)
+    assert state["state"] == "done", state
+    assert page.api("/__jobs/draw", {"look": True, "markdown": markdown})["missing"] == 0
+    if deny:
+        # Observe the upstream fallback after this unrelated page's own jobs.js poll.
+        # A future Parseh release may add an in-page acknowledgement here.
+        eventually("Books polled for finished jobs", lambda: page.js(
+            "performance.getEntriesByName(location.origin + '/__jobs/news').length > 0"))
+        for _ in range(15):
+            queued = any(n["id"] == job for n in page.api("/__jobs/news")["news"])
+            indicator = page.js("""(() => {
+                const pill = document.querySelector('.pa-say');
+                return pill?.getClientRects().length ? pill.innerText : '';
+            })()""")
+            if not queued or indicator.startswith("Done"):
+                break
+            time.sleep(1)
+        print(f"Denied notification on Books: pending news={queued}, Activity pill={indicator!r}", flush=True)
+        page.goto(path)
+        eventually("completed job visible in Work sent to a computer", lambda: page.js(
+            f"document.body.innerText.includes({json.dumps(title)})"))
+        print("PASS: denied first-job permission, worker kept result, jobs page showed it after reopening Books", flush=True)
+    else:
+        assert not any(j["id"] == job for j in page.api("/__jobs/news")["news"])
+        print("PASS: first-job permission, headless WorkManager, partner-rendered result and notification", flush=True)
+
+
+def remote_work(target, page, stack, peer, computer, root, token, deny_notifications=False):
+    check_holding(page, peer, root, token)
+    check_job(target, page, stack, peer, computer, token, deny_notifications)

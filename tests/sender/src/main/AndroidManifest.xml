@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Example Reader" android:allowBackup="false">
+        <activity android:name=".ReaderActivity" android:exported="true" />
+        <activity android:name=".ShareSinkActivity" android:exported="true" android:label="Inspect Parseh share">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/json"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".ReturnActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="exreader" android:host="item"/>
+            </intent-filter>
+        </activity>
+        <provider android:name=".ExchangeProvider" android:authorities="org.example.parsehsender.exchange"
+            android:exported="false" android:grantUriPermissions="true" />
+    </application>
+</manifest>

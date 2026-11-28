@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise the installed Android shell and a computer unpacked from that APK's payload.
+
+Requires adb, Python 3.12+, websockets and a fresh disposable emulator. The paired
+drawing job also needs working TeX and PyMuPDF in the host Python that runs this file.
+"""
+import argparse
+from contextlib import ExitStack
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
+import uuid
+import zipfile
+
+from websockets.sync.client import connect
+
+
+APP = "io.parseh.app"
+SENDER = "org.example.parsehsender"
+
+
+def until(description, fn, timeout=40):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        value = fn()
+        if value:
+            return value
+        time.sleep(.25)
+    raise AssertionError("Timed out waiting for " + description)
+
+
+class Target:
+    def __init__(self, serial):
+        self.serial = serial
+
+    def adb(self, *args, check=True):
+        return subprocess.run(["adb", "-s", self.serial, *args], check=check,
+                              capture_output=True, text=True, timeout=60).stdout.strip()
+
+    def pid(self):
+        return self.adb("shell", "pidof", APP, check=False)
+
+    def open(self):
+        self.adb("shell", "am", "start", "-W", "-n", APP + "/.MainActivity",
+                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+        until("Parseh activity in the foreground", lambda: any(
+            ("topResumedActivity" in row or "mResumedActivity" in row) and APP + "/.MainActivity" in row
+            for row in self.adb("shell", "dumpsys", "activity", "activities").splitlines()))
+
+    def page(self, stack):
+        pid = until("Parseh's activity process", self.pid)
+        # The debugger socket belongs to the debug WebView in the activity's process.
+        port = self.adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}")
+        stack.callback(self.adb, "forward", "--remove", "tcp:" + port, check=False)
+
+        def attached():
+            try:
+                with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as response:
+                    tabs = json.load(response)
+            except (URLError, OSError, ValueError, http.client.HTTPException):
+                return None
+            return next((tab for tab in tabs if tab.get("url", "").startswith("http://127.0.0.1:")), None)
+
+        tab = until("keyed mobile page in the real WebView", attached, 120)
+        sock = stack.enter_context(connect(tab["webSocketDebuggerUrl"], open_timeout=10, ping_interval=None,
+                                           close_timeout=3, max_size=16 << 20))
+        page = Page(sock)
+        def ready():
+            try:
+                return page.js("!!window.ParsehPage && typeof window.ParsehApp?.deviceId === 'function' "
+                               "&& document.readyState === 'complete' && !document.hidden")
+            except RuntimeError as error:
+                if "context" not in str(error).lower():
+                    raise
+                return False
+        until("mobile document and native bridge", ready, 60)
+        return page
+
+
+class Page:
+    def __init__(self, socket):
+        self.socket = socket
+        self.counter = 0
+
+    def js(self, expression):
+        self.counter += 1
+        self.socket.send(json.dumps({"id": self.counter, "method": "Runtime.evaluate",
+                                    "params": {"expression": expression, "returnByValue": True,
+                                               "awaitPromise": True, "userGesture": True}}))
+        while True:
+            out = json.loads(self.socket.recv(timeout=40))
+            if out.get("id") == self.counter:
+                break
+        if "error" in out or "exceptionDetails" in out["result"]:
+            raise RuntimeError(str(out)[:1200])
+        return out["result"]["result"].get("value")
+
+    def goto(self, path, destination=None):
+        destination = destination or path
+        old_document = self.js("performance.timeOrigin")
+        self.js(f"setTimeout(() => location.assign({json.dumps(path)}), 0); true")
+        def arrived():
+            actual, stamp, ready = self.js("[location.pathname,performance.timeOrigin,"
+                                           "document.readyState === 'complete' && "
+                                           "(location.pathname === '/guide/' || !!window.ParsehPage)]")
+            # The tablet's settings panes select their initial section with history.replaceState.
+            allowed = actual == destination or (destination == "/m/settings/" and actual.startswith(destination))
+            return allowed and old_document != stamp and ready
+        until(path, arrived)
+
+    def assert_mobile(self):
+        assert self.js("document.documentElement.dataset.app === 'android' && !!document.title && "
+                       "document.title !== 'Not on this device'"), self.js("[location.pathname, document.title]")
+
+    def api(self, path, body=None, method=None, expected=None):
+        options = {"method": method or ("POST" if body is not None else "GET")}
+        if body is not None:
+            options.update(headers={"Content-Type": "application/json"}, body=json.dumps(body))
+        status, out = self.js(f"fetch({json.dumps(path)}, {json.dumps(options)}).then(async r => "
+                              "[r.status, await r.text()])")
+        if expected is None:
+            expected = (200, 201, 202)
+        assert status in expected, (path, status, out[:350])
+        return json.loads(out)
+
+
+def start_partner(stack, apk, root, prepare=None):
+    # The partner gets exactly the payload the installed APK carries, including its release manifest.
+    with zipfile.ZipFile(apk) as android:
+        with android.open("assets/parseh.zip") as source:
+            with zipfile.ZipFile(source) as upstream:
+                upstream.extractall(root)
+    version, = root.glob("parseh-*/VERSION")
+    tree = version.parent
+    if prepare:
+        prepare(tree)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    home = root / "home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PARSEH_")}
+    env.update(HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"), XDG_CONFIG_HOME=str(home / ".config"),
+               XDG_DATA_HOME=str(home / ".local/share"), PYTHONDONTWRITEBYTECODE="1")
+    log = stack.enter_context((root / "partner.log").open("w"))
+    process = subprocess.Popen([sys.executable, "-B", "serve.py", "--local", str(port)], cwd=tree,
+                               env=env, stdout=log, stderr=subprocess.STDOUT)
+
+    def stop():
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    stack.callback(stop)
+
+    def api(path, body=None, method=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            conn.request(method or ("POST" if body is not None else "GET"), path,
+                         body=json.dumps(body) if body is not None else None,
+                         headers={"Content-Type": "application/json"})
+            response = conn.getresponse()
+            data = response.read()
+            assert response.status in (200, 201, 202), (path, response.status, data[:300])
+            return json.loads(data)
+        finally:
+            conn.close()
+
+    def running():
+        if process.poll() is not None:
+            raise RuntimeError("Temporary partner exited: " + (root / "partner.log").read_text()[-1000:])
+        try:
+            return api("/settings/api/devices/state", {})
+        except (ConnectionRefusedError, ConnectionResetError):
+            return False
+
+    until("temporary partner", running, 90)
+    return port, api
+
+
+def document(api, title):
+    md = f"---\ntitle: {title}\nlang: en\ntarget: it\n---\n\n# {title}\n\nOne.\n\nTwo.\n\nThree.\n"
+    result = api("/studio/api/docs", {"markdown": md})
+    return (result.get("meta") or result)["id"]
+
+
+def edit_and_restore(target, page, stack):
+    doc = document(page.api, "Android acceptance")
+    path = "/studio/doc/" + doc + "/edit"
+    page.goto(path)
+    until("studio editor", lambda: page.js("!!document.querySelector('#src') && !!window.__appEdit"))
+    page.js("window.__rotationMarker = 42; const field = document.querySelector('#src'); "
+            "field.value += '\\nAndroid draft survives.'; field.dispatchEvent(new Event('input', {bubbles:true}));")
+    key = page.js("encodeURIComponent('editor:/studio/doc/' + " + json.dumps(doc) + ")")
+    until("draft persisted by Parseh", lambda: "Android draft survives." in json.dumps(page.api("/__drafts/" + key)))
+    width = page.js("innerWidth")
+    target.adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    old = int(target.adb("shell", "settings", "get", "system", "user_rotation") or "0")
+    target.adb("shell", "settings", "put", "system", "user_rotation", str((old + 1) % 4))
+    until("WebView resized on rotation", lambda: page.js("innerWidth") != width)
+    assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
+    page.js("document.querySelector('#ae-more').click()")
+    until("studio action sheet", lambda: page.js("!!document.querySelector('.ae-moresheet.dk-in')"))
+    target.adb("shell", "input", "keyevent", "BACK")
+    until("back consumed by sheet", lambda: not page.js("!!document.querySelector('.ae-moresheet.dk-in')"))
+    assert page.js("location.pathname") == path
+    viewport = page.js("[innerWidth, innerHeight]")
+    target.adb("shell", "am", "start", "-f", "0x14000000", "-n", SENDER + "/.ReaderActivity",
+               "--es", "scenario", "split")
+    try:
+        until("split-screen viewport", lambda: page.js("[innerWidth, innerHeight]") != viewport)
+        assert page.js("window.__rotationMarker === 42 && document.querySelector('#src').value.includes('Android draft survives.')")
+    finally:
+        target.adb("shell", "am", "force-stop", SENDER)
+    until("full-screen editor after leaving split screen", lambda: page.js("[innerWidth, innerHeight]") == viewport)
+    target.adb("shell", "settings", "put", "system", "user_rotation", str(old))
+    print("PASS: edit survived rotation and split screen without reload and Android back closed the sheet", flush=True)
+
+    target.adb("shell", "input", "keyevent", "HOME")
+    def killed():
+        target.adb("shell", "am", "kill", APP)
+        return not target.pid()
+    until("Android reclaimed the background activity process", killed, 65)
+    target.open()
+    page = target.page(stack)
+    until("reopened editor and persisted draft",
+          lambda: page.js("location.pathname") == path and
+          page.js("document.querySelector('#src')?.value.includes('Android draft survives.')"))
+    print("PASS: process death restored the page and the server-side draft", flush=True)
+    return page, doc
+
+
+def reinstall(target, page, stack, apk, doc):
+    identity = page.js("ParsehApp.deviceId()")
+    draft_key = page.js("encodeURIComponent('editor:/studio/doc/' + " + json.dumps(doc) + ")")
+    previously = page.api("/__drafts/" + draft_key)["draft"]["value"]
+    target.adb("install", "-r", "-t", str(apk))
+    target.open()
+    page = target.page(stack)
+    assert page.js("ParsehApp.deviceId()") == identity
+    assert page.api("/__drafts/" + draft_key)["draft"]["value"] == previously
+    assert page.api("/studio/api/docs/" + doc)
+    print("PASS: in-place APK replacement preserved installation identity, document and draft", flush=True)
+    return page
+
+
+def shares(target, page, stack, token):
+    def send(scenario, name, toast):
+        # A multi-file share can enqueue several long Android toasts. Observe each new
+        # exchange with a clear queue, including when consecutive messages share text.
+        def notifications():
+            return target.adb("shell", "dumpsys", "notification", "--noredact")
+        until("previous Review later toasts to finish",
+              lambda: not any("ToastRecord" in row and APP in row for row in notifications().splitlines()), 35)
+        if scenario != "view":
+            target.open()
+            until("Parseh foreground for a warm share", lambda: any(
+                ("topResumedActivity" in row or "mResumedActivity" in row) and APP + "/" in row
+                for row in target.adb("shell", "dumpsys", "activity", "activities").splitlines()))
+        target.adb("shell", "am", "start", "-f", "0x14000000", "-n", SENDER + "/.ReaderActivity",
+                   "--es", "scenario", scenario, "--es", "text", name)
+        until("toast " + toast, lambda: toast in notifications(), 25)
+        def still_reader():
+            lines = target.adb("shell", "dumpsys", "activity", "activities").splitlines()
+            return any(("mResumedActivity" in line or "topResumedActivity" in line)
+                       and SENDER + "/" in line for line in lines)
+        until("return to Example Reader", still_reader)
+
+    name = "running-" + token
+    send("send", name, "Added to Review later: 1 from Example Reader")
+    send("send", name, "Already in Review later: 1 from Example Reader")
+    send("multiple", "multi-" + token, "Added to Review later: 1 from Example Reader")
+    send("refused", "invalid-" + token, "not a Review later file")
+    target.open()
+    page = target.page(stack)
+    page.goto("/later/")
+    until("running and multi-share entries on Review later", lambda: page.js(
+        f"document.body.innerText.includes({json.dumps(name)}) && "
+        f"document.body.innerText.includes({json.dumps('multi-' + token + '-second')})"))
+
+    target.adb("shell", "am", "force-stop", APP)
+    name = "stopped-" + token
+    send("view", name, "Saved for Review later")
+    assert not target.adb("shell", "pidof", APP + ":engine", check=False), "cold share started the engine"
+    target.open()
+    page = target.page(stack)
+    page.goto("/later/")
+    until("cold share visible in Review later", lambda: page.js(
+        "document.body.innerText.includes(" + json.dumps(name) + ")"))
+    print("PASS: sender stayed in front for live, duplicate, multiple, refused and cold file shares", flush=True)
+    return page
+
+
+def pair_partner(target, page, stack, port, computer):
+    target.adb("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
+    stack.callback(target.adb, "reverse", "--remove", f"tcp:{port}", check=False)
+    offer = computer("/settings/api/devices/pair-start", {})
+    qr = urlsplit(offer["qr"])
+    assert qr.scheme == "parseh-pair"
+    fields = parse_qs(qr.query)
+    paired = page.api("/settings/api/devices/pair-enter",
+                      {"address": f"127.0.0.1:{port}", "code": fields["code"][0], "fingerprint": fields["fp"][0]})
+    peer = paired["partner"]["id"]
+    assert paired["partner"]["protocol"] >= 2
+    assert any(p["device"]["calls_only"] for p in computer("/settings/api/devices/state", {})["partners"])
+    return peer
+
+
+def pair_and_sync(target, page, stack, apk, root, doc, token, extended=True, deny_notifications=False):
+    port, computer = start_partner(stack, apk, root)
+    peer = pair_partner(target, page, stack, port, computer)
+    other_doc = document(computer, "From partner " + token)
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    def arrived():
+        return page.js(f"fetch('/studio/api/docs/{other_doc}').then(r => r.status === 200)")
+    until("partner document on phone", arrived, 150)
+    def sent():
+        try:
+            return bool(computer("/studio/api/docs/" + doc))
+        except AssertionError:
+            return False
+    until("phone document on partner", sent, 150)
+    print("PASS: authenticated calls-only pairing and documents transferred in both directions", flush=True)
+    if extended:
+        from workflows import remote_work
+        remote_work(target, page, stack, peer, computer, root, token, deny_notifications)
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument("--sender", type=Path, required=True)
+    parser.add_argument("--orientation", choices=("upright", "sideways"), default="upright")
+    parser.add_argument("--deny-notifications", action="store_true",
+                        help="refuse the first-job permission and verify the result when reopening")
+    parser.add_argument("--fixture-checkout", type=Path, default=Path("../Parseh"),
+                        help="upstream checkout containing its app acceptance fixture generator")
+    parser.add_argument("--import-kind", choices=["book", "document", "deck", "film"])
+    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "bridge", "exports", "export-recovery", "imports", "platform"])
+    args = parser.parse_args()
+    target = Target(args.serial)
+    assert target.adb("shell", "getprop", "ro.kernel.qemu") == "1", "use a disposable emulator"
+    for package in (APP, SENDER):
+        assert "package:" + package not in target.adb("shell", "pm", "list", "packages", package).splitlines(), (
+            "Use a fresh disposable emulator. Already installed: " + package)
+    with ExitStack() as stack:
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="parseh-acceptance-")))
+        # Keep the installed, reinstalled and paired payload identical even if another local build finishes.
+        args.app = Path(shutil.copyfile(args.app, tmp / "tested.apk"))
+        for file, package in [(args.app, APP), (args.sender, SENDER)]:
+            target.adb("install", "-t", str(file))
+            stack.callback(target.adb, "uninstall", package, check=False)
+        target.adb("shell", "am", "start", "-n", SENDER + "/.ReaderActivity")
+        target.open()
+        page = target.page(stack)
+        until("Android hub and bridge", lambda: page.js(
+            "document.documentElement?.dataset.app === 'android' && !!window.ParsehApp?.deviceId() && !!window.ParsehPage"))
+        rotation = target.adb("shell", "settings", "get", "system", "user_rotation")
+        automatic = target.adb("shell", "settings", "get", "system", "accelerometer_rotation")
+        def restore_orientation():
+            for setting, value in (("user_rotation", rotation), ("accelerometer_rotation", automatic)):
+                if value in ("null", ""):
+                    target.adb("shell", "settings", "delete", "system", setting)
+                else:
+                    target.adb("shell", "settings", "put", "system", setting, value)
+        stack.callback(restore_orientation)
+        target.adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+        landscape = args.orientation == "sideways"
+        natural = re.findall(r"(\d+)x(\d+)", target.adb("shell", "wm", "size"))[-1]
+        native_landscape = int(natural[0]) > int(natural[1])
+        target.adb("shell", "settings", "put", "system", "user_rotation", "0" if landscape == native_landscape else "1")
+        until("requested " + args.orientation + " orientation", lambda: page.js("innerWidth > innerHeight") == landscape)
+        port = page.js("location.port")
+        forwarded = target.adb("forward", "tcp:0", "tcp:" + port)
+        stack.callback(target.adb, "forward", "--remove", "tcp:" + forwarded, check=False)
+        for headers in ({}, {"Cookie": "parseh_app_key=invalid"}):
+            conn = http.client.HTTPConnection("127.0.0.1", int(forwarded), timeout=5)
+            try:
+                conn.request("GET", "/", headers=headers)
+                assert conn.getresponse().status == 403, "unkeyed request was served"
+            finally:
+                conn.close()
+        assert page.js("ParsehApp.backgroundSync().then(v => v === 'hourly-wifi')")
+        assert page.js("ParsehApp.setBackgroundSync('open-only').then(v => v === 'open-only')")
+        token = uuid.uuid4().hex[:8]
+        doc = None
+        if args.only in (None, "shell"):
+            for path in ("/", "/m/books/", "/m/videos/", "/studio/", "/studio/prompt", "/exercises/", "/later/",
+                         "/m/books/add/", "/m/books/add/recording/", "/m/videos/add/", "/m/docs/add/",
+                         "/m/decks/add/", "/licences/", "/m/settings/"):
+                page.goto(path)
+                page.assert_mobile()
+            sections = page.js("[...document.querySelectorAll('.as-row[data-go]')].map(row => row.dataset.go)")
+            assert sections, "no sections on the Android Settings page"
+            for section in sections:
+                page.goto("/m/settings/" + section + "/")
+                page.assert_mobile()
+                assert page.js("document.querySelector('.as-sec.as-open')?.id") == "as-" + section
+            for source, destination in (("/books/", "/m/books/"), ("/youtube/", "/m/videos/"),
+                                        ("/m/install/", "/"), ("/m/kept/", "/")):
+                page.goto(source, destination)
+                page.assert_mobile()
+            page.goto("/guide/")
+            assert page.js("document.title === 'Parseh guide'")
+            for path in ("/settings/network/", "/studio/new", "/anki/sync/"):
+                page.goto(path)
+                assert page.js("document.title === 'Not on this device'"), path
+            print("PASS: keyed server, app-mode pages, bridge and browser-page refusal", flush=True)
+            page, doc = edit_and_restore(target, page, stack)
+            page = reinstall(target, page, stack, args.app, doc)
+        failures = []
+        if args.only in (None, "shares"):
+            page = shares(target, page, stack, token)
+        if args.only in (None, "bridge"):
+            from bridge_acceptance import run as bridge_checks
+            try:
+                page = bridge_checks(target, page, stack, tmp) or page
+            except Exception as error:
+                print("FAIL: native bridge:", error, flush=True)
+                failures.append(error)
+                target.open()
+                page = target.page(stack)
+        if args.only in ("exports", "export-recovery"):
+            from bridge_acceptance import exports
+            page = exports(target, page, stack, tmp, reclaim=args.only == "export-recovery")
+        if args.only in (None, "imports"):
+            from imports import run as import_checks
+            try:
+                import_checks(target, page, stack, tmp, args.fixture_checkout.resolve(), args.import_kind)
+            except Exception as error:
+                failures.append(error)
+        if args.only in (None, "pairing", "paired"):
+            doc = doc or document(page.api, "Android acceptance")
+            try:
+                pair_and_sync(target, page, stack, args.app, tmp, doc, token, extended=args.only != "pairing",
+                              deny_notifications=args.deny_notifications)
+            except Exception as error:
+                print("FAIL: computer integration:", error, flush=True)
+                failures.append(error)
+        if args.only in (None, "platform"):
+            from platform_doors import run as platform_checks
+            try:
+                if args.only == "platform":
+                    from imports import run as import_checks
+                    import_checks(target, page, stack, tmp, args.fixture_checkout.resolve(), "film")
+                platform_checks(target, target.page(stack), stack)
+            except Exception as error:
+                failures.append(error)
+        if failures:
+            raise ExceptionGroup("Installed Android acceptance", failures)
+
+
+if __name__ == "__main__":
+    run()

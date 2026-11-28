@@ -1,0 +1,5 @@
+<resources>
+    <style name="ParsehTheme" parent="ParsehBaseTheme">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

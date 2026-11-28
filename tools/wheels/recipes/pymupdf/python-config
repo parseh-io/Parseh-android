@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+target="$(dirname "$SRC_DIR")/requirements/chaquopy"
+case "$*" in
+    --includes) echo "-DPyString_FromString=PyUnicode_FromString -I$target/include/python3.12" ;;
+    --ldflags*)
+        for mupdf in "$SRC_DIR"/mupdf-*-source/build/*-release/libmupdf.so; do
+            test -f "$mupdf" || exit 1
+            echo "-Wl,-z,max-page-size=16384 -L$target/lib -lpython3.12 -L$(dirname "$mupdf") -lmupdf"
+        done ;;
+    *) exit 1 ;;
+esac

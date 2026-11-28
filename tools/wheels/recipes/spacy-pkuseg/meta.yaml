@@ -1,0 +1,6 @@
+package:
+  name: spacy-pkuseg
+  version: "1.0.1"
+requirements:
+  host:
+    - numpy 1.26.2

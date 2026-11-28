@@ -1,0 +1,8 @@
+package:
+  name: parseh-libheif
+  version: "1.23.7"
+source:
+  url: https://github.com/strukturag/libheif/archive/refs/tags/v1.23.7.tar.gz
+requirements:
+  host:
+    - parseh-libde265 1.1.3

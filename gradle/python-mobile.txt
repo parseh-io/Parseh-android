@@ -1,0 +1,6 @@
+# Additional native features and the companion Python packages used by Parseh.
+PyMuPDF==1.27.1
+pillow-heif==0.22.0
+spacy-pkuseg==1.0.1
+numpy==1.26.2
+pypinyin==0.55.0

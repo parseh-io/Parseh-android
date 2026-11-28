@@ -1,0 +1,26 @@
+diff --git a/server/pypi/build-wheel.py b/server/pypi/build-wheel.py
+index 505304c..93d855c 100755
+--- a/server/pypi/build-wheel.py
++++ b/server/pypi/build-wheel.py
+@@ -489,6 +489,8 @@ class BuildWheel:
+         ]
+         reqs_lib_dir = f"{self.host_env}/chaquopy/lib"
+         for filename in os.listdir(reqs_lib_dir):
++            if filename == "libpython3.so":  # This ABI-stable shim has no unversioned alias.
++                continue
+             for pattern, repl in SONAME_PATTERNS:
+                 link_filename = re.sub(pattern, repl, filename)
+                 if link_filename in self.standard_libs:
+diff --git a/server/pypi/packages/numpy/meta.yaml b/server/pypi/packages/numpy/meta.yaml
+index 5d5eb1c..3fa3d46 100644
+--- a/server/pypi/packages/numpy/meta.yaml
++++ b/server/pypi/packages/numpy/meta.yaml
+@@ -3,7 +3,7 @@ package:
+   version: "1.26.2"
+ 
+ build:
+-  number: 0
++  number: 1
+   script_env:
+     - SETUPTOOLS_USE_DISTUTILS=local
+ 

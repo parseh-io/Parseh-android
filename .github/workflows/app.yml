@@ -1,0 +1,171 @@
+name: Android app
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        description: Which Parseh input to test
+        options: [development, release]
+        required: true
+      parseh_commit:
+        description: Public parseh-io/Parseh commit (development mode only)
+        type: string
+        required: false
+  push:
+    tags: ['android-*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build app (${{ matrix.builder }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        builder: ${{ fromJSON(inputs.variant == 'development' && '["primary"]' || '["primary","comparison"]') }}
+    env:
+      SOURCE_DATE_EPOCH: '0'
+      PYTHONHASHSEED: '0'
+      WHEELS_URL: ${{ vars.ANDROID_WHEELS_URL }}
+      WHEELS_SHA256: ${{ vars.ANDROID_WHEELS_SHA256 }}
+      DEVELOPMENT: ${{ inputs.variant == 'development' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate selected inputs
+        env:
+          PARSEH_COMMIT: ${{ inputs.parseh_commit }}
+        run: |
+          if [[ "$DEVELOPMENT" == true ]]; then
+            [[ "$PARSEH_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          else
+            test -z "$PARSEH_COMMIT"
+            jq -e '.sha256 | type == "string" and test("^[0-9a-f]{64}$")' parseh.lock
+            test -n "$WHEELS_URL"
+          fi
+      - uses: actions/checkout@v4
+        if: inputs.variant == 'development'
+        with:
+          repository: parseh-io/Parseh
+          ref: ${{ inputs.parseh_commit }}
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'build-tools;37.0.0'
+      - name: Stage Android wheels and models
+        run: bash .github/workflows/stage-wheels.sh
+      - name: Build the selected APKs
+        env:
+          BUILDER: ${{ matrix.builder }}
+        run: |
+          args=(--no-daemon "-PandroidWheels=$RUNNER_TEMP/wheelhouse")
+          if [[ "$DEVELOPMENT" == true ]]; then
+            args+=("-PparsehCheckout=$GITHUB_WORKSPACE/upstream")
+          else
+            args+=(:app:assembleRelease)
+          fi
+          if [[ "$BUILDER" == primary ]]; then args+=(:app:assembleDebug :tests:sender:assembleDebug); fi
+          ./gradlew "${args[@]}"
+      - name: Replay an interrupted private-tree update
+        if: matrix.builder == 'primary'
+        run: python -B tests/android/storage_update.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify the packaged release payload
+        if: inputs.variant != 'development'
+        run: |
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test "$(unzip -p "$apk" assets/parseh.zip | sha256sum | cut -d' ' -f1)" = "$(jq -r .sha256 parseh.lock)"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$apk"
+          python -B tools/native_alignment.py "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        if: inputs.variant != 'development'
+        with:
+          name: unsigned-${{ matrix.builder }}
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.builder == 'primary'
+        with:
+          name: acceptance-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            tests/sender/build/outputs/apk/debug/sender-debug.apk
+          if-no-files-found: error
+
+  compare:
+    name: Compare unsigned release builds
+    needs: build
+    if: inputs.variant != 'development'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unsigned-*
+          path: unsigned
+      - run: cmp unsigned/unsigned-primary/app-release-unsigned.apk unsigned/unsigned-comparison/app-release-unsigned.apk
+
+  acceptance:
+    needs: build
+    name: Installed app on ${{ matrix.profile }} (${{ matrix.orientation }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [pixel_7, pixel_tablet]
+        orientation: [upright, sideways]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: acceptance-apks
+          path: apks
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read upstream fixture revision from the APK
+        id: source
+        run: |
+          unzip -p apks/app/build/outputs/apk/debug/app-debug.apk assets/parseh.zip > "$RUNNER_TEMP/parseh.zip"
+          commit=$(unzip -p "$RUNNER_TEMP/parseh.zip" '*/.parseh-release.json' | jq -er .commit)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: parseh-io/Parseh
+          ref: ${{ steps.source.outputs.commit }}
+          path: upstream
+          persist-credentials: false
+      - run: python -m pip install 'websockets==15.0.1' 'cryptography' 'numpy' 'pillow' 'PyMuPDF>=1.24'
+      - name: Install computer job tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg texlive-xetex texlive-latex-extra dvisvgm poppler-utils
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ORIENTATION: ${{ matrix.orientation }}
+          DENY_NOTIFICATIONS: ${{ matrix.profile == 'pixel_7' && matrix.orientation == 'sideways' }}
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          emulator-port: 5554
+          script: bash .github/workflows/run-acceptance.sh

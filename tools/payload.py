@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Stage one upstream archive for Android, without writing into the source checkout."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from urllib.request import urlopen
+import zipfile
+
+
+LOCK = Path(__file__).resolve().parents[1] / "parseh.lock"
+
+
+def release(lock, output):
+    version = lock["version"]
+    filename = f"parseh-{version}.zip"
+    expected_url = f"https://github.com/parseh-io/Parseh/releases/download/{version}/{filename}"
+    if lock["url"] != expected_url:
+        raise ValueError("Expected the Parseh release workflow's archive URL in parseh.lock")
+    digest = lock["sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("parseh.lock needs the published upstream SHA-256 for " + version)
+    with urlopen(expected_url + ".sha256", timeout=45) as checksum:
+        fields = checksum.read(1024).decode("ascii").split()
+    if fields != [digest, filename]:
+        raise ValueError("Published checksum or filename disagrees with parseh.lock")
+    with urlopen(expected_url, timeout=90) as archive, output.open("wb") as dest:
+        shutil.copyfileobj(archive, dest)
+    with output.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+            raise ValueError("Downloaded Parseh zip disagrees with the pinned SHA-256")
+
+
+def checkout_payload(checkout, temp, output, version):
+    # lib/release.py selects the distributable files via the upstream export rules.
+    # Apply tracked work in a disposable clone when the developer is trying a change.
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_OPTIONAL_LOCKS="0")
+    def git(tree, *args, **kwargs):
+        return subprocess.run(["git", "-C", tree, *args], check=True, env=env, **kwargs)
+    patch = git(checkout, "diff", "--binary", "--no-ext-diff", "HEAD", stdout=subprocess.PIPE).stdout
+    source = checkout
+    if patch:
+        source = temp / "checkout"
+        git(checkout, "clone", "--quiet", "--shared", "--", str(checkout), str(source))
+        git(source, "apply", "--index", "--binary", "-", input=patch)
+        git(source, "-c", "user.name=Android dev build", "-c", "user.email=dev@localhost",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Temporary Android development snapshot")
+    subprocess.run([sys.executable, "-B", str(source / "lib/release.py"), "build",
+                    "--out", str(temp / "dist")], cwd=source, env=env, check=True)
+    (temp / "dist" / f"parseh-{version}.zip").replace(output)
+
+
+def prepare(variant, checkout, output, lockfile=LOCK):
+    lock = json.loads(lockfile.read_text())
+    version = lock["version"]
+    if not re.fullmatch(r"a\d+\.\d+\.\d+", version):
+        raise ValueError("Invalid Parseh release version")
+    if variant == "release" and checkout is not None:
+        raise ValueError("A release build refuses a local Parseh checkout")
+    output = output.resolve()
+    if checkout is not None:
+        checkout = checkout.resolve(strict=True)
+        if output.is_relative_to(checkout):
+            raise ValueError("The payload destination must be outside the Parseh checkout")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="parseh-stage-", dir=output.parent) as directory:
+        temp = Path(directory)
+        staged = temp / "payload.zip"
+        if checkout is None:
+            release(lock, staged)
+        else:
+            checkout_payload(checkout, temp, staged, version)
+        with zipfile.ZipFile(staged) as z:
+            prefix = f"parseh-{version}/"
+            if z.read(prefix + "VERSION").decode().strip() != version:
+                raise ValueError("Embedded VERSION disagrees with parseh.lock")
+            if json.loads(z.read(prefix + ".parseh-release.json"))["version"] != version:
+                raise ValueError("Embedded release manifest disagrees with parseh.lock")
+        staged.replace(output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--variant", choices=("debug", "release"), required=True)
+    parser.add_argument("--checkout", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--resources", type=Path, help="generate Android launcher resources from that archive")
+    args = parser.parse_args()
+    try:
+        if args.checkout and args.resources and args.resources.resolve().is_relative_to(args.checkout.resolve()):
+            raise ValueError("Generated resources must be outside the Parseh checkout")
+        prepare(args.variant, args.checkout, args.output)
+        if args.resources:
+            version = json.loads(LOCK.read_text())["version"]
+            with zipfile.ZipFile(args.output) as z:
+                for asset, dest in [("parseh-192.png", "mipmap-nodpi/parseh.png"),
+                                    ("parseh-maskable-512.png", "drawable-nodpi/parseh_maskable.png")]:
+                    icon = args.resources / dest
+                    icon.parent.mkdir(parents=True, exist_ok=True)
+                    icon.write_bytes(z.read(f"parseh-{version}/lib/icons/{asset}"))
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+        sys.exit(f"Cannot prepare Parseh payload: {error}")

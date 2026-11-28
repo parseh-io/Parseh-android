@@ -1,0 +1,13 @@
+package:
+  name: pymupdf
+  version: "1.27.1"
+
+build:
+  number: 1
+  script_env:
+    - MAKEFLAGS=HAVE_OBJCOPY=no
+    - LIBS=-llog
+    - PYMUPDF_SETUP_MUPDF_TESSERACT=0
+requirements:
+  build:
+    - swig 4.3.1

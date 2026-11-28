@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Called by the shell at document start only on the embedded server's origin.
+(function installAndroidBridge(deviceId, version, checkJobs) {
+    if (self !== top) return;
+    const port = window.ParsehHost;
+    const pending = new Map();
+    let serial = 0;
+    port.onmessage = event => {
+        const {id, value, error} = JSON.parse(event.data);
+        const reply = pending.get(id);
+        if (!reply) return;
+        pending.delete(id);
+        if (error) reply.reject(new Error(error));
+        else reply.resolve(value);
+    };
+    function call(method, args = {}) {
+        return new Promise((resolve, reject) => {
+            const id = ++serial;
+            pending.set(id, {resolve, reject});
+            port.postMessage(JSON.stringify({id, method, args}));
+        });
+    }
+    // WebView gives these File objects native content-provider backing. Videos and backups
+    // can go straight from the picker's file into the page's existing fetch request.
+    function pickFile(accept, multiple, capture) {
+        return new Promise(resolve => {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.multiple = !!multiple;
+            input.accept = Array.isArray(accept) ? accept.join(',') : accept || '';
+            if (capture) input.setAttribute('capture', capture);
+            input.hidden = true;
+            function finish() {
+                const files = Array.from(input.files || []);
+                input.remove();
+                resolve(files);
+            }
+            input.onchange = input.oncancel = finish;
+            document.body.appendChild(input);
+            input.click();
+        });
+    }
+    async function transfer(action, name, mime, bytes, text) {
+        const blob = bytes instanceof Blob ? bytes : new Blob([bytes]);
+        const token = await call('begin', {action, name, mime, text});
+        if (!token) return action === 'save' ? {saved: false} : {shared: false};
+        try {
+            for (let offset = 0; offset < blob.size; offset += 48 * 1024) {
+                const part = new Uint8Array(await blob.slice(offset, offset + 48 * 1024).arrayBuffer());
+                const data = btoa(String.fromCharCode(...part));
+                await call('write', {token, data});
+            }
+            return await call('finish', {token});
+        } catch (error) {
+            await call('abort', {token}).catch(() => {});
+            throw error;
+        }
+    }
+    window.ParsehApp = Object.freeze({
+        deviceId: () => deviceId, version: () => version, pickFile,
+        save: (name, mime, bytes) => transfer('save', name, mime, bytes, ''),
+        share: (name, mime, bytes, text) => transfer('share', name, mime, bytes, text || ''),
+        saveUrl: (path, name) => call('saveUrl', {path, name}),
+        notify: (title, text, link) => call('notify', {title, text, link}),
+        scanCode: () => call('scanCode'), freeSpace: () => call('freeSpace'),
+        network: () => call('network'), backgroundSync: () => call('backgroundSync'),
+        setBackgroundSync: choice => call('setBackgroundSync', {choice})
+    });
+
+    let inspectingJobs = false;
+    async function inspectJobs() {
+        if (!checkJobs || inspectingJobs || document.hidden) return;
+        inspectingJobs = true;
+        try {
+            const response = await fetch('/__jobs/list');
+            const state = response.ok && await response.json();
+            if (state && state.jobs && state.jobs.length && await call('jobSent')) checkJobs = false;
+        } catch (_) {
+            // The activity reconnects to the server after a background or process transition.
+        } finally {
+            inspectingJobs = false;
+        }
+    }
+    document.addEventListener('parseh:bridge', () => call('layout').catch(() => {}));
+    let lastColor;
+    function theme() {
+        const meta = Array.from(document.querySelectorAll('meta[name="theme-color"]'))
+            .find(m => !m.media || matchMedia(m.media).matches);
+        const paint = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+        const canvas = document.createElement('canvas').getContext('2d');
+        if (!canvas) return;
+        canvas.fillStyle = '#ffffff';
+        canvas.fillStyle = paint || (meta && meta.content) || getComputedStyle(document.body).backgroundColor;
+        if (lastColor !== canvas.fillStyle) {
+            lastColor = canvas.fillStyle;
+            call('theme', {color: lastColor}).catch(() => {});
+        }
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+        let queued = false;
+        function updateTheme() {
+            if (queued) return;
+            queued = true;
+            requestAnimationFrame(() => { queued = false; theme(); });
+        }
+        new MutationObserver(updateTheme).observe(document.documentElement, {
+            attributes: true, attributeFilter: ['class', 'data-theme', 'data-scheme', 'style']
+        });
+        new MutationObserver(updateTheme).observe(document.head, {subtree: true, attributes: true, childList: true});
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateTheme);
+        updateTheme();
+        if (checkJobs) call('jobPermissionNeeded').then(needed => {
+            if (!needed) return;
+            inspectJobs();
+            const poll = setInterval(() => {
+                if (checkJobs) inspectJobs(); else clearInterval(poll);
+            }, 2000);
+        }).catch(() => {});
+    }, {once: true});
+})

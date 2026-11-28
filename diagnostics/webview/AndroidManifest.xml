@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.parseh.app">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:testOnly="true" android:allowBackup="false" android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Parseh WebView probe">
+        <activity android:name=".ProbeActivity" android:exported="false" />
+    </application>
+    <instrumentation android:name=".PlaybackProbe" android:targetPackage="io.parseh.app" />
+</manifest>

@@ -1,0 +1,8 @@
+<resources>
+    <style name="ParsehBaseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:colorAccent">#be3455</item>
+        <item name="android:windowBackground">#faf7f5</item>
+    </style>
+    <style name="ParsehTheme" parent="ParsehBaseTheme"/>
+</resources>

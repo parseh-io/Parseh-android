@@ -1,0 +1,11 @@
+cryptography
+numpy
+srsly
+chaquopy-freetype
+chaquopy-libjpeg
+parseh-libde265
+parseh-libheif
+pillow-heif
+spacy-pkuseg
+pymupdf
+chaquopy-openblas
