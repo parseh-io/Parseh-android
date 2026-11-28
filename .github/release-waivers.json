@@ -1,0 +1,11 @@
+{
+  "android-a0.7.1-1": {
+    "candidate_run": "46168999959",
+    "unsigned_sha256": "a345f163ef166945d39a3ae5fc1a664438add661237314f4013e7b7ab2a49343",
+    "retest_run": "46174476760",
+    "cells": ["Installed app on pixel_tablet (upright)"],
+    "reason": "The released Parseh a0.7.1 Markdown page loses a selected file during draft restoration (sendFile cannot find its first pending upload). The Android shell is not involved.",
+    "fix_in": "Parseh a0.7.2",
+    "approved": "2026-11-28 by the owner"
+  }
+}

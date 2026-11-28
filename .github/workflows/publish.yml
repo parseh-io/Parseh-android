@@ -11,6 +11,11 @@ on:
         description: Successful default-branch retest run ID if the original acceptance failed
         required: false
         type: string
+      use_waiver:
+        description: Accept the retest with the device cells waived for this tag in .github/release-waivers.json
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,6 +35,7 @@ jobs:
       CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       RETEST_RUN: ${{ inputs.retest_run }}
+      USE_WAIVER: ${{ inputs.use_waiver }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +56,11 @@ jobs:
           run=$(jq -r .body draft.json | sed -nE 's/^Candidate run: ([0-9]+)$/\1/p')
           digest=$(jq -r .body draft.json | sed -nE 's/^Unsigned SHA-256: ([0-9a-f]{64})$/\1/p')
           [[ "$run" =~ ^[0-9]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
-          python3 .github/workflows/acceptance-evidence.py verify "$TAG" "$run" "$digest" --retest-run "$RETEST_RUN"
+          if [[ "$USE_WAIVER" == true ]]; then
+            python3 .github/workflows/acceptance-waiver.py "$TAG" "$run" "$digest" --retest-run "$RETEST_RUN"
+          else
+            python3 .github/workflows/acceptance-evidence.py verify "$TAG" "$run" "$digest" --retest-run "$RETEST_RUN"
+          fi
           gh run download "$run" -n unsigned-primary -D unsigned
           printf '%s  %s\n' "$digest" unsigned/app-release-unsigned.apk | sha256sum --check --strict
           gh release download "$TAG" -p 'parseh-android.apk*' -D signed
@@ -80,7 +90,11 @@ jobs:
           jq -e --slurpfile saved draft.json '
             def candidate: [.id, .tag_name, .prerelease, .body, ([.assets[] | [.id,.name,.digest,.state]] | sort)];
             candidate == ($saved[0] | candidate)' current.json >/dev/null
-          python3 .github/workflows/acceptance-evidence.py verify "$TAG" "$CANDIDATE_RUN" "$UNSIGNED_SHA256" --retest-run "$RETEST_RUN"
+          if [[ "$USE_WAIVER" == true ]]; then
+            python3 .github/workflows/acceptance-waiver.py "$TAG" "$CANDIDATE_RUN" "$UNSIGNED_SHA256" --retest-run "$RETEST_RUN"
+          else
+            python3 .github/workflows/acceptance-evidence.py verify "$TAG" "$CANDIDATE_RUN" "$UNSIGNED_SHA256" --retest-run "$RETEST_RUN"
+          fi
           if jq -e .draft current.json >/dev/null; then
             gh api --silent --method PATCH "$RELEASE_API" -F draft=false -F prerelease=false -f make_latest=true
           fi
