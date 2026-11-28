@@ -16,11 +16,17 @@ The browser checks open the mobile hub, shelves, add flows, studio prompt, exerc
 
 ## Installed release results
 
+**Release decision.** Build 1 remains a draft. The last GitHub run verified the original APK artifacts. Both Pixel 7 orientations and the sideways Pixel Tablet passed the complete suite. The upright Pixel Tablet passed backup restore, native fullscreen, remote rendering and notification, but the released Parseh Markdown page lost a selected file during draft restoration. The publication check therefore withheld its acceptance record. The next application change for this issue belongs in Parseh. The production signing key remains with the owner. [Final four-device run](https://github.com/parseh-io/Parseh-android/actions/runs/46174476760) · [Upright tablet result](https://github.com/parseh-io/Parseh-android/actions/runs/46174476760/job/141070047935) · [Upstream findings](validation.md)
+
 The Android tag `android-a0.7.1-1` identifies commit `a318d5f1bf9f02ad90bcb36dcee3875bf4499c38`. The tagged unsigned APK passed ZIP and ELF alignment checks for all 226 native libraries. Replaying a storage upgrade preserved the user's data. [Android tag](https://github.com/parseh-io/parseh-android/tree/android-a0.7.1-1)
 
 GitHub built the tagged unsigned APK twice, compared the builds successfully and prepared a signing draft. All four installed-device jobs failed in that first run. The first retest verified the original candidate artifacts and passed the sideways phone and tablet jobs. Both upright jobs failed, so the retest did not issue an accepted-candidate record. [Tag build](https://github.com/parseh-io/parseh-android/actions/runs/46168999959) · [First artifact retest](https://github.com/parseh-io/parseh-android/actions/runs/46170114010)
 
 A second retest used Android SystemUI’s split-screen exit and the original tagged artifacts. The upright phone passed all checks. The sideways tablet failed Markdown import after the system picker returned its file. Both the upright tablet and sideways phone passed the player’s fullscreen and Back controls, then timed out in the separate synthetic WebView fullscreen exit. These failures kept the publication gate closed. [Second artifact retest](https://github.com/parseh-io/Parseh-android/actions/runs/46170720747)
+
+On a local API 36 phone, Android's first-use **Viewing full screen** tutorial took input focus after the actual video entered fullscreen. Pressing Back while the tutorial held focus left the video fullscreen. After tapping **Got it**, a single Back closed the native custom view, restored the WebView and kept the film open. The tagged APK passed with a fresh tutorial and on the next visit. The revised test verifies the native container, focused Android window and video's DOM state. [Android fullscreen acceptance](../tests/android/platform_doors.py)
+
+The next hosted run passed both phone jobs. The upright tablet timed out waiting for the backup picker to return. The sideways tablet's system tutorial vanished before the test could press its confirmation. On the tagged tablet, restoring the exact backup succeeded both with an immediate picker result and with Android's explicit **Select** action. The native fullscreen test also passed after checking which window held input focus. [Hosted phone and tablet results](https://github.com/parseh-io/Parseh-android/actions/runs/46172924924)
 
 Each of the four local configurations opened the keyed hub and preserved the editor draft through rotation, split screen, process reclamation and APK replacement.
 
