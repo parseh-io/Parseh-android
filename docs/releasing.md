@@ -50,18 +50,13 @@ Use the newest dispatch for these candidate inputs. The four matrix cells and th
 
 ## Sign and publish the APK
 
-1. **Once, on the owner's machine**, generate the app signing key outside all repositories and CI. The directory for the example below must already exist and be accessible only to the owner. Let `keytool` prompt for secrets. Keep encrypted copies of the keystore in two separately recoverable places and keep the credentials in the owner's password manager. Verify recovery by opening a backup with `keytool -list -v` and recording the public SHA-256 certificate fingerprint. Losing the only usable signing key before Play enrollment prevents updating the installed APK and requires a new app identity. [Android app signing](https://developer.android.com/studio/publish/app-signing)
-
-   ```sh
-   keytool -genkeypair -keystore /private/path/parseh-signing.p12 -storetype PKCS12 \
-     -alias parseh -keyalg RSA -keysize 4096 -validity 36500
-   ```
+1. **Use the existing Parseh release key for every update.** On Bruno’s signing machine the keystore is `/home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12` and the key alias is `parseh`. Keep encrypted copies of the keystore in two separately recoverable places and the credentials in the owner’s password manager. To verify a backup, open it with `keytool -list -v -alias parseh -keystore /path/to/backup.p12` and compare its public SHA-256 certificate fingerprint with the registered signing certificate. [Android app signing](https://developer.android.com/studio/publish/app-signing)
 
 2. Commit the release inputs and Android build number. Push the release commit and its tag, e.g. `git tag android-a0.7.1-2` and `git push origin android-a0.7.1-2`. The **Android app** workflow builds twice, compares the unsigned APKs, runs the phone/tablet acceptance matrix and prepares a GitHub draft. Its notes record the CI run and unsigned checksum. [Candidate workflow](../.github/workflows/app.yml)
 3. From the tagged checkout with GitHub CLI, jq, Python 3.11+ and Android Build Tools 37.0.0 available, run the following. The first use asks you to compare the public certificate fingerprint with your key backup and register it. The script verifies the embedded Parseh release, Android identity, signature and candidate contents, then uploads the signed APK and checksum to the draft.
 
    ```sh
-   tools/sign-candidate.sh android-a0.7.1-2 /private/path/parseh-signing.p12 parseh
+   tools/sign-candidate.sh android-a0.7.1-2 /home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12 parseh
    adb install -r build/candidates/android-a0.7.1-2/parseh-android.apk
    ```
 
