@@ -89,4 +89,4 @@ for asset in "$apk" "$apk.sha256"; do
   fi
   gh release upload "$tag" "$asset" -R "$repo"
 done
-printf 'Install %s on the phone. Publish the tagged draft separately.\n' "$apk"
+printf 'On your phone, open the %s draft at https://github.com/%s/releases and download %s from Assets. Open the APK to install it.\n' "$tag" "$repo" "${apk##*/}"

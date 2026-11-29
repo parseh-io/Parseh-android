@@ -53,20 +53,19 @@ Use the newest dispatch for these candidate inputs. The four matrix cells and th
 1. **Use the existing Parseh release key for every update.** On Bruno’s signing machine the keystore is `/home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12` and the key alias is `parseh`. Keep encrypted copies of the keystore in two separately recoverable places and the credentials in the owner’s password manager. To verify a backup, open it with `keytool -list -v -alias parseh -keystore /path/to/backup.p12` and compare its public SHA-256 certificate fingerprint with the registered signing certificate. [Android app signing](https://developer.android.com/studio/publish/app-signing)
 
 2. Commit the release inputs and Android build number. Push the release commit and its tag, e.g. `git tag android-a0.7.1-2` and `git push origin android-a0.7.1-2`. The **Android app** workflow builds twice, compares the unsigned APKs, runs the phone/tablet acceptance matrix and prepares a GitHub draft. Its notes record the CI run and unsigned checksum. [Candidate workflow](../.github/workflows/app.yml)
-3. On Bruno’s signing machine, paste this block into a terminal with the phone connected. It opens the Android checkout and sets up JDK 21, Android Build Tools 37.0.0 and `adb` for this shell. The signing script also uses GitHub CLI, jq and Python 3.11+. It verifies the candidate, uploads the signed APK and checksum to the draft, then the install command updates Parseh on the phone. The first use asks you to verify and register the public signing certificate fingerprint.
+3. On Bruno’s signing machine, paste this block into a terminal. It opens the Android checkout and sets up JDK 21 and Android Build Tools 37.0.0. The signing script uses GitHub CLI, jq and Python 3.11+ to verify the candidate and upload the signed APK and checksum to the draft. The first use asks you to verify and register the public signing certificate fingerprint.
 
    ```sh
    cd /home/bruno/allCoding/HelperSoftware/Parseh-android
    export ANDROID_HOME=/home/bruno/Android/Sdk
    export ANDROID_SDK_ROOT="$ANDROID_HOME"
    export JAVA_HOME=/home/bruno/jdks/temurin-21
-   export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$PATH"
+   export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/37.0.0:$PATH"
 
-   tools/sign-candidate.sh android-a0.7.1-2 /home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12 parseh &&
-     adb install -r build/candidates/android-a0.7.1-2/parseh-android.apk
+   tools/sign-candidate.sh android-a0.7.1-2 /home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12 parseh
    ```
 
-4. Starting with build 2, test **this signed APK** on the phone before publication. Make corrections under a new tag and Android build number if a candidate needs replacing. Keep the tag and its compared bytes intact once someone has installed it. For build 1 the owner requested publication without a separate personal phone-test stage.
+4. On the phone, sign in to GitHub with the owner account and open the draft for `android-a0.7.1-2` under Releases. Under **Assets**, download **parseh-android.apk**. Open the downloaded file, confirm the installation or update, and test Parseh on the phone before publication. Make corrections under a new tag and Android build number if a candidate needs replacing. [Android releases](https://github.com/parseh-io/Parseh-android/releases)
 5. When ready, run **Actions → Publish tested Android APK** from the default branch with the candidate tag. The action checks the completed tag run, signed contents, certificate, sidecar and draft assets, then publishes the existing draft as the latest release. It does not rebuild or re-sign. The CLI equivalent is:
 
    ```sh
