@@ -70,6 +70,19 @@ Both builds showed two clusters of cold starts around 8 and 18 seconds. Build 2 
 
 Build 2 keeps the **30-second idle grace**. Holding Python for minutes would keep about 109 MiB of engine PSS allocated longer, and Android can reclaim an idle process. A six-second return kept the live page. An exchange in progress independently kept the engine alive for several minutes of screen lock. The benchmark APK digests were `fba6803ad2a0dbbbe0cd9c05bd73abdd0ef937d3de6fecd0e4250805a77734a5` (tagged build 1 debug) and `9d9fb7b8b02a903577a3f6c397fdbe63079f96dea44a6129c1ac7191470b5e18` (build 2 debug at `e84e189`). Later build 2 commits updated the acceptance tests and documentation.
 
+A second Pixel 7 measurement isolated sustained idle. Each run selected hourly Wi-Fi, primed a fresh install, locked the screen, waited 65 seconds for the engine to exit, then reset BatteryStats. For the following five minutes the test sent no commands to the device. The table gives all four readings in execution order.
+
+| Build | Modeled UID charge, mAh | UI and renderer PSS at start → end, KiB | UI process CPU time |
+|---|---:|---:|---:|
+| 1 | 0.0000570 | 169,613 → 174,166 | 20 ms |
+| 2 | 0.0000900 | 201,516 → 204,168 | 10 ms |
+| 2 | 0.000518 | 204,372 → 209,146 | 50 ms |
+| 1 | 0.000197 | 198,230 → 206,310 | 20 ms |
+
+Android recorded the full five minutes screen-off in every round. The engine stayed gone throughout, and the scheduled hourly job never ran. The runs showed zero service wake locks and zero foreground service time. Build 2's modeled charge was higher in both adjacent comparisons. Its two readings also differed by a factor of 5.8. The sustained-idle readings do not establish equal or lower memory or battery use across builds.
+
+Both versions kept just the Activity process and its WebView renderer. In the first pair, 26,700 KiB of the 30,002 KiB end-PSS difference was attributed to code mappings. In the reverse pair the total difference was 2,836 KiB, including 2,508 KiB of code, 8 KiB of Java heap and −4 KiB of native heap. Comparing build 1 with itself gave a 32,144 KiB difference. These readings identify where Android charged the memory. The effect on a physical device remains unverified.
+
 ## Hosted release preflight
 
 Two CI builders produced identical unsigned APKs. All four installed-app configurations finished the locked-screen scenarios, including the 40 MiB hourly transfer in 681.6–682.7 seconds. All four also exposed an obsolete test that required a live same-origin document to disappear after an engine restart. The revised check requires a new engine PID, the original Activity, the jobs page and a fresh authenticated response. It passed on an API 36 Pixel 7. A second engine kill during a Studio edit preserved the live document and unsaved field. The old and absent cookies both received HTTP 403 after each restart and the new key received HTTP 200. [Preflight run](https://github.com/parseh-io/Parseh-android/actions/runs/46229071140) · [Revised restart test](../tests/android/platform_doors.py#L234)
@@ -79,6 +92,19 @@ Markdown intake also failed in all four preflight jobs. The sideways tablet repo
 ## Tagged candidate
 
 Tag `android-a0.7.1-2` identifies Android commit `05518a3e34df4dceeca38fe78b6884911262f86f`. Both hosted builders and two independent local checkouts produced the same 177,119,433-byte unsigned APK, SHA-256 `19bc6b98021db989c20c7a9bb5ba73bade2c8498ae145a3a64f82efc5f9023f0`. The APK identifies itself as `io.parseh.app`, version code 2, `a0.7.1 (2)`. Its embedded release ZIP matches the original lock. The local debug APK is byte-identical to the build 2 benchmark APK. ZIP alignment and all 226 native libraries passed the 16 KiB checks. Lint reported ten warnings and zero errors. GitHub created the owner-signing draft with the compared digest. [Tagged CI](https://github.com/parseh-io/Parseh-android/actions/runs/46232064888) · [Signing and testing on the owner's phone](releasing.md#sign-and-publish-the-apk)
+
+All four tagged emulators passed the screen-lock scenarios. Each restored the live page after a locked first sync, matched all 36 files, completed the separate fetch and upload, and resumed at the durable offset after deliberate process loss.
+
+| Tagged emulator | Last first-sync chunk while locked | Resume offset after kill | Time for 40 MiB hourly sync |
+|---|---:|---:|---:|
+| [Pixel 7 upright](https://github.com/parseh-io/Parseh-android/actions/runs/46232064888/job/141250557200) | 204.8 s | 3 MiB | 687.3 s |
+| [Pixel 7 sideways, notifications refused](https://github.com/parseh-io/Parseh-android/actions/runs/46232064888/job/141250557235) | 204.0 s | 1 MiB | 683.1 s |
+| [Pixel Tablet upright](https://github.com/parseh-io/Parseh-android/actions/runs/46232064888/job/141250557174) | 203.6 s | 4 MiB | 682.6 s |
+| [Pixel Tablet sideways](https://github.com/parseh-io/Parseh-android/actions/runs/46232064888/job/141250557231) | 204.0 s | 4 MiB | 682.1 s |
+
+On the upright phone the runner triggered a real scheduler timeout after 616.9 seconds. The receiver had committed 36 MiB and was waiting for the chunk at that offset. Android automatically started a second worker and completed the film in the same hourly period, with every committed byte retained. This was the path in which Android refused foreground promotion.
+
+**Public release is blocked.** Every matrix cell failed the Markdown intake check. The sideways phone reported a JavaScript exception and the other three timed out waiting for the file row. The sideways tablet also failed to find the film fixture in the system picker, then lost reliable WebView and ADB access, leaving later integration and platform checks incomplete in that job. The other three cells passed the renewed-key WebView recovery check. The existing waiver applies only to build 1. The draft remains available for the owner's private signing and phone test.
 
 ## Needs from Parseh
 

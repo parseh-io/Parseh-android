@@ -14,26 +14,51 @@ def ui_tree(target):
     return ET.fromstring(xml) if xml.startswith("<?xml") else None
 
 
+def document_list(tree):
+    """Locate the file rows' scroll container in DocumentsUI, including nested layouts."""
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    pickers = [node for node in tree.iter("node") if node.get("package", "").endswith(".documentsui")]
+    def encloses_files(node):
+        return (node.get("scrollable") == "true" and
+                "Horizontal" not in node.get("class", "") and "chip" not in node.get("resource-id", ""))
+    directories = [n for n in pickers if n.get("resource-id", "").endswith("/dir_list")]
+    for directory in directories:
+        for n in directory.iter("node"):
+            if encloses_files(n):
+                return n
+    # Some DocumentsUI layouts expose scrolling on the parent of the list or its rows.
+    rows = [n for n in pickers if n.get("resource-id", "").rsplit("/", 1)[-1] in
+            ("item_root", "icon_mime", "icon_mime_sm", "item_date", "item_size")]
+    for anchor in directories + rows:
+        node = parents.get(anchor)
+        while node is not None:
+            if encloses_files(node):
+                return node
+            node = parents.get(node)
+    return None
+
+
 def find_control(target, label, timeout=25):
     end = time.monotonic() + timeout
     labels = []
+    previous_rows = None
+    earlier = True
     while time.monotonic() < end:
         # Android UIAutomator inspects the native picker as well as the WebView.
         tree = ui_tree(target)
         if tree is None:
             continue
         labels = []
-        list_view = scroll_area = None
+        list_view = None
         tile_center = None
         for node in tree.iter("node"):
             texts = [node.get("text") or "", node.get("content-desc") or ""]
             labels.extend(t for t in texts if t)
             if "." in label and (node.get("package") or "").endswith(".documentsui"):
-                if node.get("content-desc") == "List view":
+                if node.get("enabled") == "true" and node.get("content-desc") == "List view":
                     list_view = node
-                if node.get("scrollable") == "true":
-                    scroll_area = node
-            file_tile = "." in label and (node.get("content-desc") or "").startswith(label + ", ")
+            file_tile = ("." in label and node.get("package", "").endswith(".documentsui") and
+                         (node.get("content-desc") or "").startswith(label + ", "))
             if node.get("enabled") == "true" and (file_tile or any(value.casefold() == label.casefold() for value in texts)):
                 x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get("bounds")))
                 center = (x1 + x2) // 2, (y1 + y2) // 2
@@ -47,13 +72,22 @@ def find_control(target, label, timeout=25):
         if list_view is not None:
             x1, y1, x2, y2 = map(int, re.findall(r'\d+', list_view.get("bounds")))
             target.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-        elif scroll_area is not None:
+            previous_rows = None
+            earlier = True
+        elif "." in label and (scroll_area := document_list(tree)) is not None:
+            rows = tuple((n.get("text"), n.get("content-desc"), n.get("bounds")) for n in scroll_area.iter("node")
+                         if n.get("text") or n.get("content-desc"))
+            # The picker can reopen halfway down a remembered directory. An unchanged
+            # viewport after a swipe marks an endpoint; search back the other way.
+            if rows == previous_rows:
+                earlier = not earlier
+            previous_rows = rows
             x1, y1, x2, y2 = map(int, re.findall(r'\d+', scroll_area.get("bounds")))
             x = str((x1 + x2) // 2)
-            # A swipe from the bottom edge is Android's Home gesture in a landscape picker.
             height = y2 - y1
-            target.adb("shell", "input", "swipe", x, str(y1 + 3 * height // 4),
-                       x, str(y1 + height // 4), "350")
+            upper, lower = str(y1 + height // 4), str(y1 + 3 * height // 4)
+            start, finish = (upper, lower) if earlier else (lower, upper)
+            target.adb("shell", "input", "swipe", x, start, x, finish, "350")
     raise AssertionError(f"Cannot find enabled Android control {label!r} in {labels}")
 
 
