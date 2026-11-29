@@ -233,15 +233,27 @@ def run(target, page, stack):
         assert not page.js("ParsehApp.notify('Test','Waiting for permission','/later/')")["shown"]
     # Android can reclaim :engine while an Activity and its draft remain on screen.
     page.goto("/m/settings/jobs/")
-    page.js("window.__oldEngineDocument = true")
+    old_origin = page.js("location.origin")
+    page.js("window.__oldEngineDocument = " + json.dumps(token))
     old_engine = target.adb("shell", "pidof", "io.parseh.app:engine")
     activity_pid = target.pid()
     target.adb("shell", "run-as", "io.parseh.app", "kill", "-9", old_engine)
-    until("engine restarted", lambda: (pid := target.adb("shell", "pidof", "io.parseh.app:engine", check=False))
-          and pid != old_engine)
+    def replacement_pid():
+        pid = target.adb("shell", "pidof", "io.parseh.app:engine", check=False)
+        return pid if pid and pid != old_engine else None
+    new_engine = until("engine restarted", replacement_pid)
     page = target.page(stack)
-    until("same page reloaded after the engine died", lambda: page.js(
-        "!window.__oldEngineDocument && !!window.ParsehPage && location.pathname === '/m/settings/jobs/'"))
-    assert page.api("/__jobs/list")["ok"] and target.pid() == activity_pid
+    # The previous engine has gone. Require a fresh authenticated round trip,
+    # including when the replacement reclaimed the port and kept the existing DOM.
+    until("newly keyed API on the restored jobs page", lambda: page.js(
+        "location.pathname === '/m/settings/jobs/' && !!window.ParsehPage && "
+        "fetch('/__jobs/list', {cache:'no-store'}).then(async r => r.ok && (await r.json()).ok === true)"
+        ".catch(() => false)"))
+    if page.js("location.origin") == old_origin:
+        assert page.js("window.__oldEngineDocument") == token, "same-origin reconnect discarded the live document"
+    else:
+        assert page.js("typeof window.__oldEngineDocument === 'undefined'"), "old document at a changed origin"
+    assert target.pid() == activity_pid
+    assert target.adb("shell", "pidof", "io.parseh.app:engine") == new_engine
     print("PASS: running activity recovered its keyed mobile page after the engine was reclaimed", flush=True)
     return page
