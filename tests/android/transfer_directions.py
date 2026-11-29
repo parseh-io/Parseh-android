@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Screen-off user-requested heavy-file download and calls-only upload on the released protocol."""
+import hashlib
+import tarfile
+import time
+from urllib.parse import quote
+
+from acceptance import APP, until
+from locked_sync import (MIB, STORE, active_notification, asleep, check_files, foreground_service,
+                         sleep_screen, verify_offsets, wake)
+
+
+SIZE = 16 * MIB
+DELAY = 4.5
+
+
+def locked(target, host, sha, journal, denied, label):
+    until(f"{label} to exchange a real chunk", lambda: host.chunks({sha}, journal), 120)
+    sleep_screen(target)
+    start = time.monotonic()
+    until(f"dataSync service during {label}", lambda: foreground_service(target), 15)
+    if not denied:
+        until(f"ongoing {label} notification", lambda: active_notification(target), 15)
+    while len(host.chunks({sha}, journal)) < SIZE // MIB:
+        assert time.monotonic() - start < 180, f"{label} stalled with screen locked"
+        assert asleep(target) and foreground_service(target), f"{label}: foreground lost"
+        assert bool(active_notification(target)) != denied, f"{label}: notification permission"
+        time.sleep(2)
+    rows = host.chunks({sha}, journal)
+    verify_offsets(rows, sha, SIZE)
+    duration = rows[-1][0] - start
+    assert duration > 35, f"{label} completed after only {duration:.1f}s locked"
+    until(f"{label} foreground and notification to end", lambda:
+          not foreground_service(target) and not active_notification(target), 100)
+    assert asleep(target)
+    wake(target)
+    return duration
+
+
+def fetch_one(target, page, host, peer, denied):
+    # Let the normal shelf exchange obtain only the inventory for this film.
+    page.api("/m/holds/api/light", {"kinds": {"video": True}})
+    name = "lock-individual-file"
+    files, sha = host.seed("film", name, SIZE, DELAY)
+    owner = "video:english/" + name
+    path = "/m/holds/api/unit?owner=" + quote(owner)
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    def omitted():
+        files = page.api(path).get("files", [])
+        return any(f["inner"] == "media.mp4" and not f["here"] for f in files)
+    until("film held without its heavy file", omitted, 150)
+    until("initial inventory sync to become idle", lambda: not foreground_service(target), 80)
+    assert not host.chunks({sha}), "inventory fetched the bytes before the individual fetch"
+    jobs = page.api("/m/holds/api/fetch-files", {"unit": owner, "inners": ["media.mp4"]})["jobs"]
+    assert len(jobs) == 1 and jobs[0]["sha"] == sha and jobs[0]["state"] in ("waiting", "fetching"), jobs
+    duration = locked(target, host, sha, "chunks.jsonl", denied, "individual fetch")
+    check_files(target, files)
+    assert any(f["inner"] == "media.mp4" and f["here"] for f in page.api(path)["files"])
+    page.api("/m/holds/api/light", {"kinds": {"video": False}})
+    print(f"PASS: requested a single omitted heavy file, fetched {SIZE} verified bytes under its "
+          f"foreground service, still exchanging at {duration:.1f}s locked", flush=True)
+
+
+def upload(target, page, host, peer, denied):
+    # Seed a disposable device-only shelf atomically so the scanner sees a whole
+    # locally made unit. The only code sending it to the computer is Parseh.
+    name = "lock-device-upload"
+    seed = host.root / "device-only"
+    files, sha = host.seed("film", name, SIZE, DELAY, tree=seed)
+    folder = "youtube/videos/english/" + name
+    archive = host.root / "device-only.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(seed / folder, arcname=name)
+    target.adb("push", str(archive), "/data/local/tmp/parseh-device-only.tar")
+    try:
+        stage = "no_backup/test-device-upload"
+        target.adb("shell", "run-as", APP, "mkdir", "-p", stage, STORE + "youtube/videos/english")
+        target.adb("shell", "cat /data/local/tmp/parseh-device-only.tar | run-as " + APP + " tar -xf - -C " + stage)
+        target.adb("shell", "run-as", APP, "mv", stage + "/" + name, STORE + folder)
+    finally:
+        target.adb("shell", "rm", "-f", "/data/local/tmp/parseh-device-only.tar")
+    check_files(target, files)
+    assert not (host.tree / folder).exists()
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    until("computer to accept a real sync.put", lambda: host.chunks({sha}, "uploads.jsonl"), 150)
+    overview = page.api("/settings/api/devices/overview", {})
+    assert overview["status"]["partners"][peer]["state"] == "idle", "expected the released pull/push status gap"
+    duration = locked(target, host, sha, "uploads.jsonl", denied, "device upload")
+    for rel, expected in files.items():
+        with (host.tree / rel).open("rb") as stream:
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == expected, rel
+    check_files(target, files)
+    print(f"PASS: calls-only sync reported idle during push; computer received {SIZE} verified bytes "
+          f"with the engine in the foreground and the screen still locked at {duration:.1f}s", flush=True)
+
+
+def run(target, page, host, peer, denied):
+    fetch_one(target, page, host, peer, denied)
+    upload(target, page, host, peer, denied)
