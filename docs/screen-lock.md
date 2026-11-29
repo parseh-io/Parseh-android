@@ -48,6 +48,27 @@ The API 35+ foreground-timeout diagnostic runs on a separate fresh emulator. It 
 | Eligible hourly engine across a scheduler timeout | An hourly worker started while the app was visible. After 39.1 seconds locked and 8 MiB committed, Android stopped that worker with reason 3. WorkManager started a replacement 39 milliseconds later. The same engine PID, foreground service, quiet notification and CPU wake lock survived. The last new chunk arrived 28.1 seconds after the stop. All 16 MiB matched with no repeated committed offset. [Repeat this test](../diagnostics/screen-lock/handoff.py) |
 | Android dataSync timeout | With the system budget reduced to 45 seconds, Android logged the timeout and the engine and card disappeared 41.2 seconds after lock. The device retained 14 MiB. Opening the app completed the 36 MiB film with matching bytes and no repeat of a committed offset. On immediate return Android still refused foreground promotion. The app's visible binding completed the transfer and its quiet card cleared at idle. |
 
+## Startup, idle memory and battery
+
+One Pixel 7 emulator ran build 2, build 1, build 1 and build 2 in that order, with the other local emulators stopped. It used Android 16, WebView 133.0.6943.137, four virtual cores, 3,584 MiB of RAM and a 1080 × 2400 display at 420 dpi. Each round used a fresh app data directory, primed the installed tree, then measured three force-stopped starts and three six-second locks. Time runs from the Activity's `onStart` to a visible mobile page with its splash hidden and a successful authenticated loopback request. This includes the verification probe. [Measurement script](../diagnostics/screen-lock/measure.py)
+
+The idle check locked the screen for 120 seconds with simulated charging disconnected. Android's proportional set size includes the UI, the private engine and the renderer attributed to the package. Android BatteryStats gives a modeled UID estimate. Physical battery drain on the owner's hardware needs a device measurement.
+
+| Pixel 7 measurement | Build 1 | Build 2 |
+|---|---:|---:|
+| Return after a six-second lock, median of six (range) | 73.5 ms (61–100) | 67.5 ms (62–80) |
+| Cold start after force-stop, median of six (range) | 7.64 s (7.59–18.34) | 12.90 s (7.52–17.93) |
+| Return after 120 seconds idle, two readings | 855, 877 ms | 901, 866 ms |
+| Total PSS while visible, mean of two | 286,282 KiB | 285,211 KiB |
+| Total PSS after eight seconds locked, mean of two | 288,964 KiB | 288,134 KiB |
+| Total PSS after 65 seconds locked, mean of two | 173,442 KiB | 173,429 KiB |
+| Engine PSS at eight seconds / 65 seconds | 113,034 / 0 KiB | 111,892 / 0 KiB |
+| Estimated charge over 120 seconds, two readings | 0.00183, 0.00179 mAh | 0.00183, 0.00185 mAh |
+
+Both builds showed two clusters of cold starts around 8 and 18 seconds. Build 2 had one extra slow sample. Cold startup showed no measured improvement. All four idle samples ended with the engine gone and no transfer wake lock. Mean estimated charge increased by 0.00003 mAh, from 0.00181 to 0.00184 mAh. Two emulator samples per build cannot establish a battery regression or parity on physical hardware.
+
+Build 2 keeps the **30-second idle grace**. Holding Python for minutes would keep about 109 MiB of engine PSS allocated longer, and Android can reclaim an idle process. A six-second return kept the live page. An exchange in progress independently kept the engine alive for several minutes of screen lock. The benchmark APK digests were `fba6803ad2a0dbbbe0cd9c05bd73abdd0ef937d3de6fecd0e4250805a77734a5` (tagged build 1 debug) and `9d9fb7b8b02a903577a3f6c397fdbe63079f96dea44a6129c1ac7191470b5e18` (build 2 debug at `e84e189`). Later build 2 commits updated the acceptance tests and documentation.
+
 ## Needs from Parseh
 
 The a0.7.2 proposal in the upstream checkout's `TODOs/PROMPT-a0.7.2.md`, W2 and W3, describes progress and a common busy/idle signal for interactive and headless uses. A signal that includes the direction, partner, active local file transfer and remote job state would replace the shell's version-specific observation. In a0.7.1 an individual heavy-file request lives in an in-memory queue. Its cached partial bytes survive process loss, while repeating that individual request reuses them. A persistent queue upstream would let a one-off fetch restart unattended after process reclamation. Whole-shelf sync already resumes automatically on open. [Released single-file queue](https://github.com/parseh-io/Parseh/blob/a0.7.1/lib/syncheavy.py#L219)
