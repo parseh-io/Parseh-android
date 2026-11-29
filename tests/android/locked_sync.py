@@ -334,7 +334,8 @@ def worker(target, page, host, denied, force_timeout):
     sleep_screen(target)
     until("idle process stopped before hourly run", lambda: not engine(target), 150)
     size = 40 * MIB
-    files, sha = host.seed("film", "lock-hourly", size, 17)
+    chunk_delay = 17
+    files, sha = host.seed("film", "lock-hourly", size, chunk_delay)
     # Keep Android's decision across ten minutes of unrelated emulator log traffic.
     trace_path = host.root / "hourly.log"
     with trace_path.open("w") as out, hourly_clock(target) as set_hour, ExitStack() as cleanup:
@@ -364,6 +365,7 @@ def worker(target, page, host, denied, force_timeout):
         hour = 1
         resumed_at = None
         timeout_sent = False
+        waited_for_retry = False
         saw_foreground = False
         while True:
             rows = host.chunks({sha})
@@ -373,8 +375,16 @@ def worker(target, page, host, denied, force_timeout):
             assert elapsed < 900 and asleep(target), f"hourly run stopped at offset {rows[-1][2]} after {elapsed:.1f}s"
             pid = engine(target)
             if force_timeout and elapsed >= 615 and not timeout_sent and resumed_at is None and pid:
+                # Sample the durable prefix while the COMPUTER is still pacing the next reply.
+                # WorkManager can restart in under a second without an observable no-PID interval.
+                if time.monotonic() - rows[-1][0] >= chunk_delay / 3:
+                    time.sleep(.25)
+                    continue
                 promoted = foreground_service(target)
-                print(f"Forcing Android JobScheduler timeout after {elapsed:.1f}s, foreground={promoted}", flush=True)
+                resumed_at = partial(target, sha)
+                assert resumed_at == rows[-1][2] and 0 < resumed_at < size
+                print(f"Forcing Android JobScheduler timeout after {elapsed:.1f}s, foreground={promoted}, "
+                      f"durable bytes={resumed_at}, in-flight offset={rows[-1][2]}", flush=True)
                 target.adb("shell", "cmd", "jobscheduler", "timeout", *first_job)
                 timeout_sent = True
                 until("Android delivered STOP_REASON_TIMEOUT", lambda:
@@ -382,7 +392,7 @@ def worker(target, page, host, denied, force_timeout):
                 if not promoted:
                     until("Android released the stopped worker's engine", lambda: engine(target) != pid, 35)
                 pid = engine(target)
-            if not pid and resumed_at is None:
+            if not pid and not waited_for_retry:
                 if len(rows) >= size // MIB and device_files(target, files) == files:
                     break  # The service finished between the hash check and the PID check.
                 # Android may end the job at its platform execution limit. The app's
@@ -390,7 +400,11 @@ def worker(target, page, host, denied, force_timeout):
                 assert elapsed >= 590, f"worker lost a live transfer at {elapsed:.1f}s"
                 saved = partial(target, sha)
                 assert saved > 0
-                resumed_at = saved
+                if resumed_at is None:
+                    resumed_at = saved
+                else:
+                    assert resumed_at == saved, (resumed_at, saved)
+                waited_for_retry = True
                 previous = len(rows)
                 print(f"Android ended hourly window after {elapsed:.1f}s with {saved} bytes committed. "
                       f"Waiting for its scheduled retry. Android events={evidence()}", flush=True)
@@ -427,6 +441,11 @@ def worker(target, page, host, denied, force_timeout):
               lambda: not active_notification(target) and not foreground_service(target), 30)
         until("idle hourly service released its process", lambda: not engine(target), 140)
         events = evidence()
+        if force_timeout:
+            # On API 36 only a scheduler timeout or quota expiration permits this
+            # handoff. A normally finished worker cannot satisfy the timeout cell.
+            assert any("Hourly sync worker stopped:" in line and "allowForegroundContinuation=true" in line
+                       for line in events), f"no Android scheduler expiration observed: {events}"
         work_runs = sum("Hourly sync worker started" in line for line in events)
         if not work_runs:
             work_runs = sum(bool(re.search(r"\bSTART(?:-P)?:", line)) for line in events)

@@ -31,6 +31,8 @@ def check(serial, apk):
     def shell(*args):
         return target.adb("shell", *args)
 
+    until("dedicated emulator to finish booting",
+          lambda: target.adb("shell", "getprop", "sys.boot_completed", check=False) == "1", 150)
     api_level = int(shell("getprop", "ro.build.version.sdk"))
     if api_level < 35 or shell("getprop", "ro.kernel.qemu") != "1":
         raise ValueError("Select a disposable API 35+ emulator")

@@ -38,7 +38,7 @@ python3 tools/payload.py --variant debug --checkout ../Parseh --output build/pay
 **Retest the existing candidate after a runner correction.** Land the acceptance-runner fix on the default branch. Copy `Candidate run` and `Unsigned SHA-256` from the draft and dispatch **Retest existing Android APKs** on that branch. Its four emulators use the original run’s debug APK, share sender and compared unsigned release. Each also cold-starts the production variant. The tag and APKs stay in place.
 
 ```sh
-gh workflow run retest.yml --ref main -f tag=android-a0.7.1-1 \
+gh workflow run retest.yml --ref main -f tag=android-a0.7.1-2 \
   -f candidate_run="$CANDIDATE_RUN" -f unsigned_sha256="$UNSIGNED_SHA256"
 ```
 
@@ -65,7 +65,7 @@ Use the newest dispatch for these candidate inputs. The four matrix cells and th
    adb install -r build/candidates/android-a0.7.1-2/parseh-android.apk
    ```
 
-4. For future versions, test **this signed APK** on the phone before publication. Make corrections under a new tag and Android build number if a candidate needs replacing. Keep the tag and its compared bytes intact once someone has installed it. For build 1 the owner requested publication without a separate personal phone-test stage.
+4. Starting with build 2, test **this signed APK** on the phone before publication. Make corrections under a new tag and Android build number if a candidate needs replacing. Keep the tag and its compared bytes intact once someone has installed it. For build 1 the owner requested publication without a separate personal phone-test stage.
 5. When ready, run **Actions → Publish tested Android APK** from the default branch with the candidate tag. The action checks the completed tag run, signed contents, certificate, sidecar and draft assets, then publishes the existing draft as the latest release. It does not rebuild or re-sign. The CLI equivalent is:
 
    ```sh
