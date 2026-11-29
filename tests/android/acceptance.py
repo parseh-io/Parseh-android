@@ -398,6 +398,8 @@ def run():
     parser.add_argument("--import-kind", choices=["book", "document", "deck", "film", "channel"])
     parser.add_argument("--lock-case", choices=["first", "directions", "recovery", "idle", "hourly"], nargs="+",
                         help="run selected screen-lock checks with --only locked-sync")
+    parser.add_argument("--timeout-worker", action="store_true",
+                        help="deliver a real JobScheduler timeout after ten minutes of hourly work")
     parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform"])
     args = parser.parse_args()
     target = Target(args.serial)
@@ -446,7 +448,8 @@ def run():
         doc = None
         if args.only == "locked-sync":
             from locked_sync import run as locked_sync
-            locked_sync(target, page, stack, args.app, tmp, args.deny_notifications, args.lock_case)
+            locked_sync(target, page, stack, args.app, tmp, args.deny_notifications, args.lock_case,
+                        args.timeout_worker)
             return
         if args.only in (None, "shell"):
             for path in ("/", "/m/books/", "/m/videos/", "/studio/", "/studio/prompt", "/exercises/", "/later/",

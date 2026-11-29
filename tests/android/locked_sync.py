@@ -413,6 +413,9 @@ def worker(target, page, host, denied, force_timeout):
                     assert card, f"missing hourly progress notification, foreground={promoted}"
                     card_dump = target.adb("shell", "cmd", "notification", "get", shlex.quote(card))
                     assert "Parseh is syncing with " in card_dump and "parseh-sync-active" in card_dump
+                    flags = re.search(r"^\s*flags=(.+)$", card_dump, re.MULTILINE)
+                    assert flags and "ONGOING_EVENT" in flags[1] and "ONLY_ALERT_ONCE" in flags[1]
+                    assert ("FOREGROUND_SERVICE" in flags[1]) == promoted, flags[1]
                 print(f"Hourly worker at {elapsed:.1f}s, highest requested offset {rows[-1][2]}, "
                       f"foreground={promoted}, drawer progress={bool(card)}", flush=True)
                 last_report = time.monotonic()

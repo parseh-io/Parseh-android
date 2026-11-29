@@ -93,6 +93,7 @@ jobs:
           RELEASE_INPUTS: ${{ inputs.release_inputs }}
           ORIENTATION: ${{ matrix.orientation }}
           DENY_NOTIFICATIONS: ${{ matrix.profile == 'pixel_7' && matrix.orientation == 'sideways' }}
+          TIMEOUT_WORKER: ${{ matrix.profile == 'pixel_7' && matrix.orientation == 'upright' }}
         with:
           api-level: 36
           target: google_apis
