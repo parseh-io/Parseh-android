@@ -76,7 +76,13 @@ Two CI builders produced identical unsigned APKs. All four installed-app configu
 
 Markdown intake also failed in all four preflight jobs. The sideways tablet reported a JavaScript error reading index zero after the picker returned. The other three jobs timed out waiting for the import row. The build 1 waiver names a different tag and digest. [Sideways tablet](https://github.com/parseh-io/Parseh-android/actions/runs/46229071140/job/141241875256) · [Upright tablet](https://github.com/parseh-io/Parseh-android/actions/runs/46229071140/job/141241875232)
 
+## Tagged candidate
+
+Tag `android-a0.7.1-2` identifies Android commit `05518a3e34df4dceeca38fe78b6884911262f86f`. Both hosted builders and two independent local checkouts produced the same 177,119,433-byte unsigned APK, SHA-256 `19bc6b98021db989c20c7a9bb5ba73bade2c8498ae145a3a64f82efc5f9023f0`. The APK identifies itself as `io.parseh.app`, version code 2, `a0.7.1 (2)`. Its embedded release ZIP matches the original lock. The local debug APK is byte-identical to the build 2 benchmark APK. ZIP alignment and all 226 native libraries passed the 16 KiB checks. Lint reported ten warnings and zero errors. GitHub created the owner-signing draft with the compared digest. [Tagged CI](https://github.com/parseh-io/Parseh-android/actions/runs/46232064888) · [Signing and testing on the owner's phone](releasing.md#sign-and-publish-the-apk)
+
 ## Needs from Parseh
+
+The released Add a document page can restore an older draft after the Android picker supplies a Markdown file. The tagged Parseh launcher reproduced this without Android on an upright 800 × 1280 tablet. The delayed restore erased the row and the upload retry failed. In the control run the same file produced one studio document. The upstream handoff records the exact response order, fixture, expected result and Android release check. [Copyable Parseh prompt](markdown-import-upstream.md)
 
 The a0.7.2 proposal in the upstream checkout's `TODOs/PROMPT-a0.7.2.md`, W2 and W3, describes progress and a common busy/idle signal for interactive and headless uses. A signal that includes the direction, partner, active local file transfer and remote job state would replace the shell's version-specific observation. In a0.7.1 an individual heavy-file request lives in an in-memory queue. Its cached partial bytes survive process loss, while repeating that individual request reuses them. A persistent queue upstream would let a one-off fetch restart unattended after process reclamation. Whole-shelf sync already resumes automatically on open. [Released single-file queue](https://github.com/parseh-io/Parseh/blob/a0.7.1/lib/syncheavy.py#L219)
 
