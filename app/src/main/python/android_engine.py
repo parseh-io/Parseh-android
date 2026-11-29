@@ -138,3 +138,62 @@ def sync_once():
     import syncjobs
     syncexchange.sync_now(wait=True)
     syncjobs.step()
+
+
+def watch_work(changed):
+    """Subscribe to released completion hooks and locate the two filesystem event sources."""
+    import syncexchange
+    import syncheavy
+    import syncjobs
+    def inspect(*unused):
+        changed.run()
+    for callbacks in (syncexchange.BEFORE_PULL, syncexchange.AFTER_PULL, syncexchange.AFTER_PUSH, syncheavy.ON_END):
+        callbacks.append(inspect)
+    return [syncjobs._path(), syncheavy._home()]  # _home creates the cache even before the first fetch.
+
+
+def active_transfer():
+    """a0.7.1 exposes pulls/fetches in status(), but marks the partner idle during push.
+
+    Observe the released per-partner mutex, shared by all three paths. Reading it
+    never acquires a transfer lock or enumerates the shelf. The scheduler worker
+    covers the handover from pull to push. Only the shell's adapter knows this
+    version-specific detail.
+    """
+    import syncexchange as exchange
+    with exchange._LOCK:
+        home = exchange._home()
+        partner = next((pid for (root, pid), lock in exchange._PLOCKS.items()
+                        if root == home and lock.locked()), None)
+        if partner is None:
+            partner = next((pid for pid, worker in exchange._SCHED["workers"].copy().items()
+                            if worker.is_alive()), None)
+    if partner:
+        return exchange._name(partner)
+    # An individual omitted file uses its own transfer queue, outside exchange's unit locks.
+    import syncheavy
+    for job in syncheavy.fetching():
+        if job["state"] == "fetching":
+            if job.get("partner"):
+                return exchange._name(job["partner"])
+            # a0.7.1 records the actual source after the last chunk. If there are
+            # several possible computers, do not guess which one is supplying it.
+            sources = syncheavy._partner_order(job["unit"])
+            return exchange._name(sources[0]) if len(sources) == 1 else "a computer"
+    return ""
+
+
+def result_bytes(job):
+    """Observe only the partial outputs of this install's accepted job during collection."""
+    import syncjobs
+    if len(job) != 16 or any(ch not in "0123456789abcdef" for ch in job):
+        return 0
+    total = 0
+    for folder, _, files in os.walk(syncjobs._files_dir(job)):
+        for name in files:
+            if name.endswith(".part"):
+                try:
+                    total += os.path.getsize(os.path.join(folder, name))
+                except FileNotFoundError:
+                    pass  # The collector just renamed the complete output.
+    return total

@@ -23,7 +23,7 @@ jobs:
   emulator:
     name: Installed app on ${{ matrix.profile }} (${{ matrix.orientation }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:

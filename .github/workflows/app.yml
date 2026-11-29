@@ -80,6 +80,9 @@ jobs:
       - name: Replay an interrupted private-tree update
         if: matrix.builder == 'primary'
         run: python -B tests/android/storage_update.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Check active and interrupted job uploads
+        if: matrix.builder == 'primary'
+        run: python -B tests/android/job_transfer.py app/build/outputs/apk/debug/app-debug.apk
       - name: Verify the packaged release payload
         if: inputs.variant != 'development'
         run: |

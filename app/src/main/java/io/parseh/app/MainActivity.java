@@ -51,15 +51,13 @@ public class MainActivity extends ComponentActivity {
     private WebView web;
     private AndroidBridge bridge;
     private FileDoors files;
-    private Engine.Lease lease, warmLease;
+    private Engine.Lease lease;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable endGrace = () -> {
-        if (warmLease != null) warmLease.close();
-        warmLease = null;
-    };
+    private final Runnable endGrace = this::releaseLease;
     Engine.Endpoint endpoint;
     private String webOrigin, destination;
-    private boolean connected, resumed, didPause, backInFlight;
+    private boolean started, connected, resumed, didPause, backInFlight;
+    private int connectionAttempt;
     private final ArrayList<Runnable> afterConnect = new ArrayList<>();
     private View fullscreen;
     private WebChromeClient.CustomViewCallback fullCallback;
@@ -101,10 +99,12 @@ public class MainActivity extends ComponentActivity {
         status.setTextColor(Color.BLACK);
         splash.addView(progress);
         splash.addView(status);
+        splash.setVisibility(View.GONE);
         root.addView(splash);
         setContentView(root);
         systemColor("#ffffff");
         destination = state == null ? intentPath(getIntent()) : null;
+        Background.schedule(this);
 
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
             bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -127,58 +127,82 @@ public class MainActivity extends ComponentActivity {
 
     @Override protected void onStart() {
         super.onStart();
-        connect();
+        started = true;
         handler.removeCallbacks(endGrace);
-        endGrace.run();  // Our new foreground binding took over before the old one was released.
+        connect();
+    }
+
+    private void releaseLease() {
+        connectionAttempt++;
+        if (lease == null) return;
+        Engine.Lease previous = lease;
+        lease = null;
+        previous.close();
     }
 
     private void connect() {
-        if (lease != null) return;
-        splash.setVisibility(View.VISIBLE);
-        progress.setVisibility(View.VISIBLE);
-        status.setText("Starting Parseh…");
-        status.setOnClickListener(null);
-        Background.schedule(this);
-        Engine.Lease starting = Engine.connect(this);
-        lease = starting;
-        starting.disconnected.thenRun(() -> runOnUiThread(() -> {
-            if (lease != starting || isFinishing() || isDestroyed()) return;
-            if (destination == null) destination = getPreferences(MODE_PRIVATE).getString("page", "/");
-            connected = false;
-            lease = null;
-            starting.close();
-            connect();
+        if (!started) return;
+        if (lease == null) {
+            Engine.Lease binding = Engine.connect(this);
+            lease = binding;
+            binding.disconnected.thenRun(() -> runOnUiThread(() -> {
+                if (lease != binding) return;
+                connected = false;
+                releaseLease();
+                if (started && !isFinishing() && !isDestroyed()) connect();
+            }));
+        }
+        Engine.Lease starting = lease;
+        int attempt = ++connectionAttempt;
+        starting.setUiVisible(true);
+        starting.cold.thenAccept(cold -> runOnUiThread(() -> {
+            if (cold && attempt == connectionAttempt && !starting.ready.isDone()) {
+                progress.setVisibility(View.VISIBLE);
+                status.setText("Starting…");
+                status.setOnClickListener(null);
+                splash.setVisibility(View.VISIBLE);
+                if (BuildConfig.DEBUG) android.util.Log.i("ParsehActivity", "Showing startup splash");
+            }
         }));
         starting.ready.whenComplete((server, error) -> runOnUiThread(() -> {
-            if (starting != lease || isDestroyed()) return;
+            if (attempt != connectionAttempt) return;
             if (error != null) { failed(error); return; }
             try {
-                endpoint = server;
-                boolean reload = !server.origin.equals(webOrigin);
-                if (reload) createWebView(server.origin);
+                // A cold engine can reclaim its old port. Refresh its cookie without
+                // discarding the draft, history or file-picker callback in a live document.
+                boolean sameView = web != null && server.origin.equals(webOrigin);
+                if (sameView && endpoint != null && server.key.equals(endpoint.key)) {
+                    showPage(starting, false);
+                    return;
+                }
+                if (!sameView) createWebView(server.origin);
                 CookieManager.getInstance().setCookie(server.origin, "parseh_app_key=" + server.key
                         + "; Path=/; HttpOnly; SameSite=Strict", ok -> {
-                    if (lease != starting) return;
+                    if (attempt != connectionAttempt) return;
                     if (!ok) { failed(new IllegalStateException("WebView refused the launch cookie")); return; }
-                    connected = true;
-                    splash.setVisibility(View.GONE);
-                    if (reload || destination != null) {
-                        String path = destination != null ? destination
-                                : getPreferences(MODE_PRIVATE).getString("page", "/");
-                        destination = null;
-                        web.loadUrl(server.origin + (validPath(path) ? path : "/"));
-                    } else resumePage();
-                    for (Runnable action : new ArrayList<>(afterConnect)) action.run();
-                    afterConnect.clear();
-                    starting.sync();
+                    endpoint = server;
+                    showPage(starting, !sameView || web.getUrl() == null);
                 });
             } catch (Exception e) { failed(e); }
         }));
     }
 
+    private void showPage(Engine.Lease binding, boolean load) {
+        connected = true;
+        splash.setVisibility(View.GONE);
+        if (load || destination != null) {
+            String path = destination != null ? destination : getPreferences(MODE_PRIVATE).getString("page", "/");
+            destination = null;
+            didPause = false;
+            web.loadUrl(endpoint.origin + (validPath(path) ? path : "/"));
+        } else resumePage();
+        for (Runnable action : new ArrayList<>(afterConnect)) action.run();
+        afterConnect.clear();
+        binding.sync();
+    }
+
     private void failed(Throwable cause) {
-        if (lease != null) lease.close();
-        lease = null;
+        releaseLease();
         connected = false;
         splash.setVisibility(View.VISIBLE);
         progress.setVisibility(View.GONE);
@@ -391,6 +415,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private String intentPath(Intent intent) {
+        if (intent != null && EngineService.SHOW_COMPUTERS.equals(intent.getAction())) return "/m/settings/devices/";
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
                 || !"parseh-job".equals(intent.getScheme())
                 || !Background.tapKey(this).equals(intent.getStringExtra("tap-key"))) return null;
@@ -418,11 +443,13 @@ public class MainActivity extends ComponentActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (lease != null) lease.setUiVisible(true);
         Background.foreground(true);
         if (web != null) web.onResume();
         resumePage();
     }
     @Override protected void onPause() {
+        if (lease != null) lease.setUiVisible(false);
         Background.foreground(false);
         resumed = false;
         didPause = true;
@@ -433,10 +460,10 @@ public class MainActivity extends ComponentActivity {
         super.onPause();
     }
     @Override protected void onStop() {
+        started = false;
+        connectionAttempt++;
         connected = false;
-        warmLease = lease;
-        lease = null;
-        handler.postDelayed(endGrace, 30_000);
+        handler.postDelayed(endGrace, EngineService.IDLE_GRACE_MS);
         super.onStop();
     }
 

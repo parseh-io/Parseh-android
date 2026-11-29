@@ -4,18 +4,19 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Build;
 import android.util.Log;
 
+import androidx.work.WorkInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 
 public final class SyncWorker extends Worker {
     private Engine.Lease lease;
+    private final CompletableFuture<Void> released = new CompletableFuture<>();
 
     public SyncWorker(Context context, WorkerParameters parameters) {
         super(context, parameters);
@@ -27,15 +28,32 @@ public final class SyncWorker extends Worker {
         return lease;
     }
 
-    private synchronized void disconnect() {
+    private synchronized void disconnect(boolean allowContinuation) {
         if (lease != null) {
-            lease.close();
-            lease = null;
+            released.complete(null);
+            try {
+                lease.finishBackgroundSession(allowContinuation);
+            } finally {
+                lease.close();
+                lease = null;
+            }
         }
     }
 
+    private boolean schedulerWindowEnded() {
+        // Older JobScheduler versions don't report a stop reason. The caller
+        // still checks the current setting and network before allowing a handoff.
+        if (Build.VERSION.SDK_INT < 31) return true;
+        int reason = getStopReason();
+        return reason == WorkInfo.STOP_REASON_TIMEOUT || reason == WorkInfo.STOP_REASON_QUOTA;
+    }
+
     @Override public void onStopped() {
-        disconnect();
+        boolean allowContinuation = schedulerWindowEnded() && Background.canSync(getApplicationContext());
+        String reason = Build.VERSION.SDK_INT >= 31 ? Integer.toString(getStopReason()) : "unavailable";
+        Log.i("Parseh", "Hourly sync worker stopped: reason=" + reason
+                + ", allowForegroundContinuation=" + allowContinuation);
+        disconnect(allowContinuation);
     }
 
     @Override public Result doWork() {
@@ -45,22 +63,32 @@ public final class SyncWorker extends Worker {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
         ConnectivityManager.NetworkCallback network = new ConnectivityManager.NetworkCallback() {
             @Override public void onLost(Network previous) {
-                if (!Background.canSync(context)) disconnect();
+                if (!Background.canSync(context)) disconnect(false);
             }
             @Override public void onCapabilitiesChanged(Network active, NetworkCapabilities caps) {
-                if (!Background.canSync(context)) disconnect();
+                if (!Background.canSync(context)) disconnect(false);
             }
         };
         manager.registerDefaultNetworkCallback(network);
+        boolean finished = false;
         try {
             Engine.Lease session = connect(context);
             if (session == null) return Result.retry();
-            Engine.Endpoint endpoint = session.ready.get(90, TimeUnit.SECONDS);
-            if (isStopped() || !Background.canSync(context)) return Result.retry();
-            session.sync().get(9, TimeUnit.MINUTES);
-            if (isStopped() || !Background.canSync(context)) return Result.retry();
-            if (!Background.isForeground()) announce(context, endpoint);
+            Engine.Endpoint endpoint = session.ready.get();
+            if (isStopped() || released.isDone() || !Background.canSync(context)) return Result.retry();
+            Log.i("Parseh", "Hourly sync worker started");
+            // A busy EngineService owns its own foreground lifetime. WorkManager owns
+            // this binding until completion, loss of constraints, or its scheduling limit.
+            CompletableFuture.anyOf(session.syncInBackground(), released).get();
+            if (isStopped() || released.isDone() || !Background.canSync(context)) return Result.retry();
+            if (!Background.isForeground()) {
+                Background.announce(context, endpoint, Background.tapKey(context),
+                        () -> !isStopped() && !released.isDone() && !Background.isForeground());
+            }
+            finished = true;
             return Result.success();
+        } catch (CancellationException cancelled) {
+            return Result.retry();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return Result.retry();
@@ -69,20 +97,7 @@ public final class SyncWorker extends Worker {
             return Result.retry();
         } finally {
             manager.unregisterNetworkCallback(network);
-            disconnect();
+            disconnect((isStopped() ? schedulerWindowEnded() : finished) && Background.canSync(context));
         }
-    }
-
-    private void announce(Context context, Engine.Endpoint endpoint) throws Exception {
-        JSONArray news = endpoint.request("/__jobs/news", null).getJSONArray("news");
-        JSONArray seen = new JSONArray();
-        for (int i = 0; i < news.length() && !isStopped() && !Background.isForeground(); i++) {
-            JSONObject job = news.getJSONObject(i);
-            String id = job.getString("id");
-            if (Background.notify(context, id, job.getString("title"), job.getString("text"), job.getString("link"))) {
-                seen.put(id);
-            }
-        }
-        if (seen.length() != 0) endpoint.request("/__jobs/news/seen", new JSONObject().put("ids", seen));
     }
 }

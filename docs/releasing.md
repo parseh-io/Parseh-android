@@ -4,7 +4,7 @@ An Android tag prepares a candidate. The owner can install the signed candidate 
 
 ## Pin the upstream release
 
-Build 1 pins the released Parseh a0.7.1 archive at SHA-256 `ed79a9f9c32e7631eb9287d3b6d7556de1314b6f0cfdb606d67f4841008416ff`. [Upstream release](https://github.com/parseh-io/Parseh/releases/tag/a0.7.1)
+Builds 1 and 2 pin the released Parseh a0.7.1 archive at SHA-256 `ed79a9f9c32e7631eb9287d3b6d7556de1314b6f0cfdb606d67f4841008416ff`. [Upstream release](https://github.com/parseh-io/Parseh/releases/tag/a0.7.1)
 
 1. Open the published tag's **Assets**. Use the zip made by Parseh's release workflow and the adjacent `.zip.sha256`. The workflow packages a single directory containing `VERSION` and `.parseh-release.json`, which records the commit and each shipped file's size and SHA-256. [Upstream release workflow](https://github.com/parseh-io/Parseh/blob/main/.github/workflows/release.yml)
 2. In an empty temporary directory, download both assets and check the bytes. For example, to reproduce the build 1 input check:
@@ -20,7 +20,7 @@ Build 1 pins the released Parseh a0.7.1 archive at SHA-256 `ed79a9f9c32e7631eb92
    ```
 
 3. Put the version, the exact HTTPS asset URL and the verified 64-digit SHA-256 in `parseh.lock`. From the Android checkout, run `python3 tools/payload.py --variant release --output build/payload/parseh.zip`. This verifies the published sidecar against the lock, checks the downloaded bytes, checks the version in both archive records and stages the intact zip. Verify the zip inside the APK against the same digest. Supply the identical zip to the temporary computer install in CI.
-4. Increment Android's integer `versionCode` on every publication. Settings and the installer should identify build 1 as `a0.7.1 (1)`. An Android-only fix can reuse the upstream lock and increment the build number.
+4. Increment Android's integer `versionCode` on every publication. Settings and the installer identify build 2 as `a0.7.1 (2)`. An Android-only fix can reuse the upstream lock and increment the build number.
 
 **Development.** From the Android checkout, stage the local test version with the following command. The helper carries tracked working-tree edits into a disposable snapshot and uses upstream's own release builder, export rules and audit. Stage a new upstream source file in the development checkout to include it. Point all running test servers at unpacked disposable trees. The release variant rejects `--checkout`.
 
@@ -57,22 +57,22 @@ Use the newest dispatch for these candidate inputs. The four matrix cells and th
      -alias parseh -keyalg RSA -keysize 4096 -validity 36500
    ```
 
-2. Commit the release inputs and Android build number. Push the release commit and its tag, e.g. `git tag android-a0.7.1-1` and `git push origin android-a0.7.1-1`. The **Android app** workflow builds twice, compares the unsigned APKs, runs the phone/tablet acceptance matrix and prepares a GitHub draft. Its notes record the CI run and unsigned checksum. [Candidate workflow](../.github/workflows/app.yml)
+2. Commit the release inputs and Android build number. Push the release commit and its tag, e.g. `git tag android-a0.7.1-2` and `git push origin android-a0.7.1-2`. The **Android app** workflow builds twice, compares the unsigned APKs, runs the phone/tablet acceptance matrix and prepares a GitHub draft. Its notes record the CI run and unsigned checksum. [Candidate workflow](../.github/workflows/app.yml)
 3. From the tagged checkout with GitHub CLI, jq, Python 3.11+ and Android Build Tools 37.0.0 available, run the following. The first use asks you to compare the public certificate fingerprint with your key backup and register it. The script verifies the embedded Parseh release, Android identity, signature and candidate contents, then uploads the signed APK and checksum to the draft.
 
    ```sh
-   tools/sign-candidate.sh android-a0.7.1-1 /private/path/parseh-signing.p12 parseh
-   adb install -r build/candidates/android-a0.7.1-1/parseh-android.apk
+   tools/sign-candidate.sh android-a0.7.1-2 /private/path/parseh-signing.p12 parseh
+   adb install -r build/candidates/android-a0.7.1-2/parseh-android.apk
    ```
 
 4. For future versions, test **this signed APK** on the phone before publication. Make corrections under a new tag and Android build number if a candidate needs replacing. Keep the tag and its compared bytes intact once someone has installed it. For build 1 the owner requested publication without a separate personal phone-test stage.
 5. When ready, run **Actions → Publish tested Android APK** from the default branch with the candidate tag. The action checks the completed tag run, signed contents, certificate, sidecar and draft assets, then publishes the existing draft as the latest release. It does not rebuild or re-sign. The CLI equivalent is:
 
    ```sh
-   gh workflow run publish.yml --ref main -f tag=android-a0.7.1-1
+   gh workflow run publish.yml --ref main -f tag=android-a0.7.1-2
    ```
 
-6. Point the website button to `https://github.com/parseh-io/Parseh-android/releases/latest/download/parseh-android.apk` and its checksum to the same URL plus `.sha256`. A permanent link to build 1 uses `/releases/download/android-a0.7.1-1/parseh-android.apk`. The links become available when the signed draft is published. A native dependency release is a prerelease and should never be marked latest. [Publish workflow](../.github/workflows/publish.yml)
+6. Point the website button to `https://github.com/parseh-io/Parseh-android/releases/latest/download/parseh-android.apk` and its checksum to the same URL plus `.sha256`. A permanent link to build 2 uses `/releases/download/android-a0.7.1-2/parseh-android.apk`. The links become available when the signed draft is published. A native dependency release is a prerelease and should never be marked latest. [Publish workflow](../.github/workflows/publish.yml)
 
 ## Verification and Google Play
 

@@ -69,12 +69,16 @@ public final class Engine {
         public final String origin;
         public final String key;
 
-        private Endpoint(Bundle values) {
+        Endpoint(Bundle values) {
             origin = values.getString("origin");
             key = values.getString("key");
         }
 
         public JSONObject request(String path, JSONObject body) throws Exception {
+            return request(path, body, 30_000);
+        }
+
+        JSONObject request(String path, JSONObject body, int timeout) throws Exception {
             URI base = URI.create(origin);
             URI url = base.resolve(path);
             if (!path.startsWith("/") || !base.getScheme().equals(url.getScheme()) ||
@@ -82,8 +86,8 @@ public final class Engine {
                 throw new IllegalArgumentException("Expected a path on this Parseh");
             HttpURLConnection http = (HttpURLConnection)url.toURL().openConnection(Proxy.NO_PROXY);
             try {
-                http.setConnectTimeout(5000);
-                http.setReadTimeout(30000);
+                http.setConnectTimeout(Math.min(5000, timeout));
+                http.setReadTimeout(timeout);
                 http.setInstanceFollowRedirects(false);
                 http.setRequestProperty("Cookie", "parseh_app_key=" + key);
                 if (body != null) {
@@ -110,16 +114,20 @@ public final class Engine {
 
     public static final class Lease implements AutoCloseable, ServiceConnection {
         public final CompletableFuture<Endpoint> ready = new CompletableFuture<>();
+        public final CompletableFuture<Boolean> cold = new CompletableFuture<>();
         public final CompletableFuture<Void> disconnected = new CompletableFuture<>();
         private final Context context;
+        private final long workerId = android.os.SystemClock.elapsedRealtimeNanos();
         private boolean bound;
         private boolean closed;
         private volatile IEngine service;
+        private Boolean uiVisible;
         private Endpoint endpoint;
 
         private Lease(Context ctx) {
             context = ctx;
-            Intent launch = new Intent(ctx, EngineService.class).putExtra("identity", deviceId(ctx));
+            Intent launch = new Intent(ctx, EngineService.class).putExtra("identity", deviceId(ctx))
+                    .putExtra("notificationKey", Background.tapKey(ctx));
             synchronized (Engine.class) {
                 bound = ctx.bindService(launch, this, Context.BIND_AUTO_CREATE);
                 if (bound) leases.add(this);
@@ -129,9 +137,14 @@ public final class Engine {
 
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             IEngine engine = IEngine.Stub.asInterface(binder);
-            service = engine;
+            synchronized (Engine.class) {
+                if (closed) return;
+                service = engine;
+                if (uiVisible != null) setUiVisible(uiVisible);
+            }
             CompletableFuture.runAsync(() -> {
                 try {
+                    cold.complete(!engine.isReady());
                     Bundle result = engine.ready();
                     if (result.containsKey("error")) throw new IOException(result.getString("error"));
                     Endpoint e = new Endpoint(result);
@@ -140,7 +153,7 @@ public final class Engine {
                         endpoint = e;
                     }
                     ready.complete(e);
-                } catch (Exception e) { ready.completeExceptionally(e); }
+                } catch (Exception e) { cold.completeExceptionally(e); ready.completeExceptionally(e); }
             });
         }
 
@@ -155,11 +168,29 @@ public final class Engine {
         }
         @Override public void onBindingDied(ComponentName name) { onServiceDisconnected(name); }
 
-        public CompletableFuture<Void> sync() {
+        public void setUiVisible(boolean visible) {
+            synchronized (Engine.class) {
+                if (closed) return;
+                uiVisible = visible;
+                try { if (service != null) service.setUiVisible(visible); }
+                catch (android.os.RemoteException gone) { /* disconnected callback follows */ }
+            }
+        }
+
+        public void finishBackgroundSession(boolean allowContinuation) {
+            IEngine engine = service;
+            try { if (engine != null) engine.finishBackgroundSession(workerId, allowContinuation); }
+            catch (android.os.RemoteException gone) { /* no background hold survives */ }
+        }
+
+        public CompletableFuture<Void> sync() { return sync(null); }
+        public CompletableFuture<Void> syncInBackground() { return sync(Background.choice(context)); }
+
+        private CompletableFuture<Void> sync(String backgroundChoice) {
             return ready.thenRunAsync(() -> {
                 IEngine engine = service;
                 if (engine == null) throw new IllegalStateException("Android stopped Parseh");
-                try { engine.syncNow(); }
+                try { engine.syncNow(backgroundChoice, backgroundChoice == null ? 0 : workerId); }
                 catch (Exception e) { throw new CompletionException(e); }
             });
         }

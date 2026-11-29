@@ -20,8 +20,11 @@ import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 final class Background {
     private static final String WORK = "parseh-sync";
@@ -87,7 +90,22 @@ final class Background {
     }
 
     static boolean notify(Context context, String title, String text, String path) {
-        return notify(context, UUID.randomUUID().toString(), title, text, path);
+        return notify(context, UUID.randomUUID().toString(), title, text, path, tapKey(context));
+    }
+
+    static void announce(Context context, Engine.Endpoint endpoint, String tapKey, BooleanSupplier mayNotify)
+            throws Exception {
+        if (!mayNotify.getAsBoolean()) return;
+        JSONArray news = endpoint.request("/__jobs/news", null).getJSONArray("news");
+        JSONArray seen = new JSONArray();
+        for (int i = 0; i < news.length() && mayNotify.getAsBoolean(); i++) {
+            JSONObject job = news.getJSONObject(i);
+            String id = job.getString("id");
+            if (notify(context, id, job.getString("title"), job.getString("text"), job.getString("link"), tapKey)) {
+                seen.put(id);
+            }
+        }
+        if (seen.length() != 0) endpoint.request("/__jobs/news/seen", new JSONObject().put("ids", seen));
     }
 
     // The launcher activity is exported. Only this installation may supply a queued job destination.
@@ -102,7 +120,7 @@ final class Background {
         return key;
     }
 
-    static boolean notify(Context context, String id, String title, String text, String path) {
+    private static boolean notify(Context context, String id, String title, String text, String path, String tapKey) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) return false;
@@ -118,7 +136,7 @@ final class Background {
                 .setAction(Intent.ACTION_VIEW)
                 .setData(new Uri.Builder().scheme("parseh-job").authority("result").appendPath(id).build())
                 .putExtra("path", path)
-                .putExtra("tap-key", tapKey(context))
+                .putExtra("tap-key", tapKey)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent tap = PendingIntent.getActivity(context, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

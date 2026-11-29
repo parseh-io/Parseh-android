@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
 import com.chaquo.python.PyObject;
@@ -19,16 +21,74 @@ import java.security.SecureRandom;
 import java.util.concurrent.CompletableFuture;
 
 public final class EngineService extends Service {
+    static final String SHOW_COMPUTERS = "io.parseh.app.SHOW_COMPUTERS";
+    static final long IDLE_GRACE_MS = 30_000;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final CompletableFuture<Bundle> startup = new CompletableFuture<>();
+    private boolean starting;
+    private final Object syncLock = new Object();
+    private CompletableFuture<Void> inFlight;
+    private boolean hourlySweep;
+    private long finishedThrough;
+    private EngineWork work;
     private PyObject engine;
     private final IEngine.Stub binder = new IEngine.Stub() {
+        @Override public boolean isReady() { return startup.isDone(); }
         @Override public Bundle ready() { return startup.join(); }
 
-        @Override public synchronized void syncNow() {
+        @Override public void setUiVisible(boolean visible) {
+            main.post(() -> work.setVisible(visible));
+        }
+
+        @Override public void finishBackgroundSession(long workerId, boolean allowContinuation) {
+            synchronized (syncLock) {
+                finishedThrough = Math.max(finishedThrough, workerId);
+                main.post(() -> work.finishWorker(workerId, allowContinuation));
+            }
+        }
+
+        @Override public void syncNow(String backgroundChoice, long workerId) {
             if (startup.join().containsKey("error")) throw new IllegalStateException("Parseh is unavailable");
-            engine.callAttr("sync_once");
+            CompletableFuture<Void> sweep;
+            boolean owner;
+            synchronized (syncLock) {
+                if (workerId != 0 && (workerId <= finishedThrough || !work.networkAvailable(backgroundChoice))) return;
+                owner = inFlight == null;
+                if (owner) {
+                    inFlight = new CompletableFuture<>();
+                    hourlySweep = workerId != 0;
+                    main.post(() -> work.beginSync());
+                }
+                if (workerId != 0) {
+                    boolean constrained = hourlySweep;
+                    main.post(() -> work.attachWorker(workerId, constrained ? backgroundChoice : null));
+                }
+                sweep = inFlight;
+            }
+            if (!owner) {
+                // A returning Activity doesn't need to wait. An hourly worker needs the result before announcing.
+                if (workerId != 0) sweep.join();
+                return;
+            }
+            try {
+                engine.callAttr("sync_once");
+                sweep.complete(null);
+            } catch (RuntimeException error) {
+                sweep.completeExceptionally(error);
+                throw error;
+            } finally {
+                synchronized (syncLock) {
+                    inFlight = null;
+                    main.post(() -> work.endSync());
+                }
+            }
         }
     };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        work = new EngineWork(this, main);
+    }
 
     private void start(String identity) {
         Bundle result = new Bundle();
@@ -68,14 +128,32 @@ public final class EngineService extends Service {
             android.util.Log.e("Parseh", "Startup failed", e);
         }
         startup.complete(result);
+        if (!result.containsKey("error"))
+            main.post(() -> work.ready(new Engine.Endpoint(result), engine));
     }
 
     @Override public IBinder onBind(Intent intent) {
-        new Thread(() -> start(intent.getStringExtra("identity")), "Parseh startup").start();
+        if (!starting) {
+            starting = true;
+            work.notificationKey = intent.getStringExtra("notificationKey");
+            new Thread(() -> start(intent.getStringExtra("identity")), "Parseh startup").start();
+        }
         return binder;
     }
 
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        work.onStarted(startId);
+        return START_NOT_STICKY;
+    }
+
+    @Override public void onTimeout(int startId, int type) {
+        work.timedOut();
+        // stopSelf alone does not destroy a service which still has a worker or grace binding.
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
     @Override public void onDestroy() {
+        work.close();
         super.onDestroy();
         // CPython, the listener, and all upstream-owned scheduler threads live in :engine alone.
         android.os.Process.killProcess(android.os.Process.myPid());

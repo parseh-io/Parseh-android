@@ -143,7 +143,7 @@ class Page:
         return json.loads(out)
 
 
-def start_partner(stack, apk, root, prepare=None):
+def start_partner(stack, apk, root, prepare=None, launcher="serve.py"):
     # The partner gets exactly the payload the installed APK carries, including its release manifest.
     with zipfile.ZipFile(apk) as android:
         with android.open("assets/parseh.zip") as source:
@@ -162,7 +162,7 @@ def start_partner(stack, apk, root, prepare=None):
     env.update(HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_DATA_HOME=str(home / ".local/share"), PYTHONDONTWRITEBYTECODE="1")
     log = stack.enter_context((root / "partner.log").open("w"))
-    process = subprocess.Popen([sys.executable, "-B", "serve.py", "--local", str(port)], cwd=tree,
+    process = subprocess.Popen([sys.executable, "-B", str(launcher), "--local", str(port)], cwd=tree,
                                env=env, stdout=log, stderr=subprocess.STDOUT)
 
     def stop():
@@ -396,7 +396,9 @@ def run():
     parser.add_argument("--fixture-checkout", type=Path, default=Path("../Parseh"),
                         help="upstream checkout containing its app acceptance fixture generator")
     parser.add_argument("--import-kind", choices=["book", "document", "deck", "film", "channel"])
-    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "bridge", "exports", "export-recovery", "imports", "platform"])
+    parser.add_argument("--lock-case", choices=["first", "directions", "recovery", "idle", "hourly"], nargs="+",
+                        help="run selected screen-lock checks with --only locked-sync")
+    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform"])
     args = parser.parse_args()
     target = Target(args.serial)
     assert target.adb("shell", "getprop", "ro.kernel.qemu") == "1", "use a disposable emulator"
@@ -442,6 +444,10 @@ def run():
         assert page.js("ParsehApp.setBackgroundSync('open-only').then(v => v === 'open-only')")
         token = uuid.uuid4().hex[:8]
         doc = None
+        if args.only == "locked-sync":
+            from locked_sync import run as locked_sync
+            locked_sync(target, page, stack, args.app, tmp, args.deny_notifications, args.lock_case)
+            return
         if args.only in (None, "shell"):
             for path in ("/", "/m/books/", "/m/videos/", "/studio/", "/studio/prompt", "/exercises/", "/later/",
                          "/m/books/add/", "/m/books/add/recording/", "/m/videos/add/", "/m/docs/add/",

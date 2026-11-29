@@ -7,10 +7,14 @@ if [[ "${RELEASE_INPUTS:-false}" == true ]]; then bash .github/workflows/release
 suite=(python -Bu tests/android/acceptance.py --serial emulator-5554 --orientation "$ORIENTATION"
        --app apks/app/build/outputs/apk/debug/app-debug.apk
        --sender apks/tests/sender/build/outputs/apk/debug/sender-debug.apk --fixture-checkout upstream)
+result=0
+permissions=()
 if [[ "$DENY_NOTIFICATIONS" == true ]]; then
-    result=0
-    "${suite[@]}" --deny-notifications || result=1
-    "${suite[@]}" --only export-recovery || result=1
-    exit "$result"
+    permissions+=(--deny-notifications)
 fi
-"${suite[@]}"
+"${suite[@]}" --only locked-sync "${permissions[@]}" || result=1
+"${suite[@]}" "${permissions[@]}" || result=1
+if [[ "$DENY_NOTIFICATIONS" == true ]]; then
+    "${suite[@]}" --only export-recovery || result=1
+fi
+exit "$result"
