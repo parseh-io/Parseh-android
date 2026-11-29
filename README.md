@@ -24,10 +24,10 @@ The launcher waits for the keyed server in the app's private `:engine` process b
 
 Android back asks the page to close its active sheet before navigating history. Pages draw their bars and themes. The shell uses the current page colour to select light or dark system icons and resizes the page for the keyboard. The native bridge is available only to the top-level document on the running server's origin.
 
-Opening Parseh requests a sync. **Settings** controls hourly Wi-Fi, hourly any-network and open-only sync. The periodic worker binds the same engine, calls Parseh's sync and job routines, posts finished-job notifications and releases the server. Android's share receiver accepts Review later exchange files while a different app stays in front.
+Opening Parseh requests a sync. An ongoing notification names the computer during a transfer and opens **Your computers** when tapped. A screen lock keeps the transfer running within Android’s background limits. Returning to a live engine keeps the open page. **Settings** controls hourly Wi-Fi, hourly any-network and open-only sync. The periodic worker binds the same engine, calls Parseh's sync and job routines, posts finished-job notifications and releases the server. Android's share receiver accepts Review later exchange files while a different app stays in front.
 
 ## Verification
 
-Run the payload tests with `python3 -B -m unittest discover -s tests -v`. The Android acceptance suite runs on disposable emulators with a second installed sender app and a temporary computer installation extracted from the tested APK. The playback check drives the real upstream player in Android System WebView. [Validation results by lane](docs/validation.md) · [Bridge and window behaviour](docs/webview.md) · [Acceptance runner](tests/android/acceptance.py) · [Android workflows](.github/workflows/)
+Run the payload tests with `python3 -B -m unittest discover -s tests -v`. The Android acceptance suite runs on disposable emulators with a second installed sender app and a temporary computer installation extracted from the tested APK. The playback check drives the real upstream player in Android System WebView. [Screen-lock checks for build 2](docs/screen-lock.md) · [Validation results by lane](docs/validation.md) · [Bridge and window behaviour](docs/webview.md) · [Acceptance runner](tests/android/acceptance.py) · [Android workflows](.github/workflows/)
 
 The Android shell is licensed under GPL-3.0-or-later. Bundled dependencies carry their respective licenses. [License](LICENSE)

@@ -49,7 +49,10 @@ class Computer:
         # movie to exercise the same multi-chunk transport as a large recording.
         shelf = "books/english" if kind == "book" else "youtube/videos/english"
         tree = tree or self.tree
-        folder = tree / shelf / name
+        destination = tree / shelf / name
+        # A pairing/foreground sync may already be scanning the computer. Publish
+        # the finished unit in one rename after its pacing rule is in effect.
+        folder = destination.with_name("." + name)
         folder.mkdir(parents=True)
         if kind == "book":
             (folder / "book.json").write_text(json.dumps(dict(
@@ -73,9 +76,10 @@ class Computer:
         manifest = {}
         for path in folder.iterdir():
             with path.open("rb") as data:
-                manifest[str(path.relative_to(tree))] = hashlib.file_digest(data, "sha256").hexdigest()
-        sha = manifest[str(media.relative_to(tree))]
+                manifest[str(destination.relative_to(tree) / path.name)] = hashlib.file_digest(data, "sha256").hexdigest()
+        sha = manifest[str(destination.relative_to(tree) / media.name)]
         self.pace({sha: delay})
+        folder.rename(destination)
         return manifest, sha
 
     def chunks(self, digests, log="chunks.jsonl"):
@@ -108,6 +112,11 @@ def sleep_screen(target):
 
 def asleep(target):
     return "mWakefulness=Asleep" in target.adb("shell", "dumpsys", "power")
+
+
+def transfer_wake_lock(power):
+    active = power.partition("\nWake Locks:")[2].partition("\nSuspend Blockers:")[0]
+    return bool(re.search(r"^\s*PARTIAL_WAKE_LOCK\s+'Parseh:transfer'\s", active, re.MULTILINE))
 
 
 def wake(target):
@@ -167,6 +176,7 @@ def idle(target, page, stack, path, token):
     sleep_screen(target)
     time.sleep(4)
     assert not foreground_service(target) and not active_notification(target)
+    assert not transfer_wake_lock(target.adb("shell", "dumpsys", "power"))
     wake(target)
     same_page(target, page, path, token, mark)
     assert engine(target) == pid
@@ -178,6 +188,7 @@ def idle(target, page, stack, path, token):
         assert time.monotonic() < end, "idle engine stayed alive"
         time.sleep(1)
     assert asleep(target) and not active_notification(target)
+    assert not transfer_wake_lock(target.adb("shell", "dumpsys", "power"))
     wake(target)
     page = target.page(stack)
     until("persisted editor and draft after idle engine shutdown", lambda:
@@ -220,7 +231,9 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
     while len(host.chunks(digests)) < 48:
         elapsed = time.monotonic() - locked
         assert elapsed < 560, f"locked transfer stalled after {len(host.chunks(digests))} chunk requests"
-        assert asleep(target) and foreground_service(target), f"lost screen-off sync at {elapsed:.1f}s"
+        power = target.adb("shell", "dumpsys", "power")
+        assert "mWakefulness=Asleep" in power and foreground_service(target), f"lost screen-off sync at {elapsed:.1f}s"
+        assert transfer_wake_lock(power), f"screen-off transfer has no partial CPU wake lock at {elapsed:.1f}s"
         if time.monotonic() - last_report > 60:
             print(f"Locked for {elapsed:.1f}s, computer served {len(host.chunks(digests))}/48 MiB requests", flush=True)
             last_report = time.monotonic()
@@ -232,6 +245,7 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
     until("sync to release its foreground service and notification while locked",
           lambda: not foreground_service(target) and not active_notification(target), 100)
     assert asleep(target)
+    assert not transfer_wake_lock(target.adb("shell", "dumpsys", "power")), "finished transfer retained CPU lock"
     check_files(target, manifest)
     wake(target)
     same_page(target, page, path, token, mark)
@@ -250,7 +264,12 @@ def kill_and_resume(target, page, stack, host, peer, denied):
     files, sha = host.seed("film", "lock-recovery", size, 3)
     page.goto("/m/books/")
     page.api("/settings/api/devices/sync-now", {"partner": peer})
-    until("recovery transfer started", lambda: partial(target, sha) >= MIB, 120)
+    try:
+        until("recovery transfer started", lambda: partial(target, sha) >= MIB, 120)
+    except AssertionError as error:
+        error.add_note(f"Recovery requests={host.chunks({sha})}, partial={partial(target, sha)}, "
+                       f"committed shelf files={device_files(target, files)}")
+        raise
     sleep_screen(target)
     until("protected transfer to interrupt", lambda: foreground_service(target))
     if not denied:
@@ -310,7 +329,7 @@ def hourly_clock(target):
             target.adb("shell", "settings", "put", "global", "auto_time", auto)
 
 
-def worker(target, page, host):
+def worker(target, page, host, denied, force_timeout):
     assert page.js("ParsehApp.setBackgroundSync('hourly-any')") == "hourly-any"
     sleep_screen(target)
     until("idle process stopped before hourly run", lambda: not engine(target), 150)
@@ -325,7 +344,8 @@ def worker(target, page, host):
         cleanup.callback(stream.terminate)
         def evidence():
             lines = [line for line in trace_path.read_text().splitlines() if "Hourly sync worker " in line
-                     or "deferred foreground sync" in line or "stopping reason" in line.lower()]
+                     or "deferred foreground sync" in line or "ForegroundServiceStartNotAllowedException:" in line
+                     or "stopping reason" in line.lower()]
             scheduler = target.adb("shell", "dumpsys", "jobscheduler", APP)
             history = scheduler.partition("Job history:")[2]
             return lines + [line.strip() for line in history.splitlines() if APP + "/" in line and
@@ -336,12 +356,14 @@ def worker(target, page, host):
             set_hour(hour)
             answer = target.adb("shell", "cmd", "jobscheduler", "run", "-f", *args)
             assert "Running job" in answer, answer
-        run_hour(1)
+            return args
+        first_job = run_hour(1)
         until("headless hourly worker pulled its first media chunk", lambda: host.chunks({sha}), 150)
         start = time.monotonic()
         last_report = start
         hour = 1
         resumed_at = None
+        timeout_sent = False
         saw_foreground = False
         while True:
             rows = host.chunks({sha})
@@ -349,32 +371,58 @@ def worker(target, page, host):
             if len(rows) >= size // MIB and device_files(target, files) == files:
                 break
             assert elapsed < 900 and asleep(target), f"hourly run stopped at offset {rows[-1][2]} after {elapsed:.1f}s"
-            if not engine(target) and time.monotonic() - rows[-1][0] > 24:
+            pid = engine(target)
+            if force_timeout and elapsed >= 615 and not timeout_sent and resumed_at is None and pid:
+                promoted = foreground_service(target)
+                print(f"Forcing Android JobScheduler timeout after {elapsed:.1f}s, foreground={promoted}", flush=True)
+                target.adb("shell", "cmd", "jobscheduler", "timeout", *first_job)
+                timeout_sent = True
+                until("Android delivered STOP_REASON_TIMEOUT", lambda:
+                      any("worker stopped: reason=3," in line for line in evidence()), 30)
+                if not promoted:
+                    until("Android released the stopped worker's engine", lambda: engine(target) != pid, 35)
+                pid = engine(target)
+            if not pid and resumed_at is None:
+                if len(rows) >= size // MIB and device_files(target, files) == files:
+                    break  # The service finished between the hash check and the PID check.
                 # Android may end the job at its platform execution limit. The app's
                 # former nine-minute timeout must fail, even if another tick could finish it.
-                assert elapsed >= 590 and hour == 1, f"worker lost a live transfer at {elapsed:.1f}s"
-                hour += 1
+                assert elapsed >= 590, f"worker lost a live transfer at {elapsed:.1f}s"
                 saved = partial(target, sha)
                 assert saved > 0
                 resumed_at = saved
                 previous = len(rows)
-                print(f"Android ended hourly window after {elapsed:.1f}s with {saved} bytes committed; "
-                      f"forcing the next period due. Android events={evidence()}", flush=True)
-                run_hour(hour)
+                print(f"Android ended hourly window after {elapsed:.1f}s with {saved} bytes committed. "
+                      f"Waiting for its scheduled retry. Android events={evidence()}", flush=True)
+                deadline = time.monotonic() + 75
+                while len(host.chunks({sha})) == previous and time.monotonic() < deadline:
+                    time.sleep(1)
+                if len(host.chunks({sha})) == previous:
+                    hour += 1
+                    print("No automatic retry in 75s; forcing the next hourly period due", flush=True)
+                    run_hour(hour)
                 until("next hourly run continued its partial file", lambda: len(host.chunks({sha})) > previous, 120)
                 assert host.chunks({sha})[previous][2] >= saved
-            if time.monotonic() - last_report >= 60:
+            if time.monotonic() - last_report >= 60 and engine(target):
                 promoted = foreground_service(target)
                 saw_foreground |= promoted
+                card = active_notification(target)
+                if denied:
+                    assert not card, "hourly transfer posted a drawer card with permission denied"
+                else:
+                    assert card, f"missing hourly progress notification, foreground={promoted}"
+                    card_dump = target.adb("shell", "cmd", "notification", "get", shlex.quote(card))
+                    assert "Parseh is syncing with " in card_dump and "parseh-sync-active" in card_dump
                 print(f"Hourly worker at {elapsed:.1f}s, highest requested offset {rows[-1][2]}, "
-                      f"foreground={promoted}", flush=True)
+                      f"foreground={promoted}, drawer progress={bool(card)}", flush=True)
                 last_report = time.monotonic()
             time.sleep(2)
         duration = time.monotonic() - start
         assert duration > 615, f"long worker finished too soon ({duration:.1f}s)"
         verify_offsets(host.chunks({sha}), sha, size, resumed_at)
-        until("hourly service and its foreground notification released", lambda:
-              not engine(target) and not active_notification(target), 140)
+        until("completed hourly transfer removed its progress notification",
+              lambda: not active_notification(target) and not foreground_service(target), 30)
+        until("idle hourly service released its process", lambda: not engine(target), 140)
         events = evidence()
         work_runs = sum("Hourly sync worker started" in line for line in events)
         if not work_runs:
@@ -385,7 +433,7 @@ def worker(target, page, host):
     wake(target)
 
 
-def run(target, page, stack, apk, root, denied, cases=None):
+def run(target, page, stack, apk, root, denied, cases=None, force_timeout=False):
     cases = cases or ("first", "directions", "recovery", "idle", "hourly")
     stack.callback(wake, target)
     version = page.js("ParsehApp.version()")
@@ -431,4 +479,4 @@ def run(target, page, stack, apk, root, denied, cases=None):
         page.js("window.lockLandscape = innerWidth > innerHeight; window.lockToken = " + json.dumps(token))
         page = idle(target, page, stack, path, token)
     if "hourly" in cases:
-        worker(target, page, host)
+        worker(target, page, host, denied, force_timeout)

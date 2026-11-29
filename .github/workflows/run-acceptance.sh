@@ -12,7 +12,11 @@ permissions=()
 if [[ "$DENY_NOTIFICATIONS" == true ]]; then
     permissions+=(--deny-notifications)
 fi
-"${suite[@]}" --only locked-sync "${permissions[@]}" || result=1
+locked=("${permissions[@]}")
+if [[ "${TIMEOUT_WORKER:-false}" == true ]]; then
+    locked+=(--timeout-worker)
+fi
+"${suite[@]}" --only locked-sync "${locked[@]}" || result=1
 "${suite[@]}" "${permissions[@]}" || result=1
 if [[ "$DENY_NOTIFICATIONS" == true ]]; then
     "${suite[@]}" --only export-recovery || result=1

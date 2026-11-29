@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Screen-off user-requested heavy-file download and calls-only upload on the released protocol."""
 import hashlib
+import re
 import tarfile
 import time
 from urllib.parse import quote
@@ -23,8 +24,10 @@ def locked(target, host, sha, journal, denied, label):
         until(f"ongoing {label} notification", lambda: active_notification(target), 15)
     while len(host.chunks({sha}, journal)) < SIZE // MIB:
         assert time.monotonic() - start < 180, f"{label} stalled with screen locked"
-        assert asleep(target) and foreground_service(target), f"{label}: foreground lost"
-        assert bool(active_notification(target)) != denied, f"{label}: notification permission"
+        power = target.adb("shell", "dumpsys", "power")
+        assert "mWakefulness=Asleep" in power and foreground_service(target), f"{label}: foreground lost"
+        assert re.search(r"^\s*PARTIAL_WAKE_LOCK\s+'Parseh:transfer'", power, re.MULTILINE), f"{label}: CPU lock lost"
+        assert bool(active_notification(target)) == (not denied), f"{label}: notification permission"
         time.sleep(2)
     rows = host.chunks({sha}, journal)
     verify_offsets(rows, sha, SIZE)
@@ -32,6 +35,8 @@ def locked(target, host, sha, journal, denied, label):
     assert duration > 35, f"{label} completed after only {duration:.1f}s locked"
     until(f"{label} foreground and notification to end", lambda:
           not foreground_service(target) and not active_notification(target), 100)
+    power = target.adb("shell", "dumpsys", "power")
+    assert not re.search(r"^\s*PARTIAL_WAKE_LOCK\s+'Parseh:transfer'", power, re.MULTILINE), f"{label}: CPU lock retained"
     assert asleep(target)
     wake(target)
     return duration

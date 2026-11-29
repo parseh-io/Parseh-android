@@ -46,9 +46,10 @@ final class EngineWork {
     private volatile boolean visible, workerAttached;
     private boolean syncing, cancelledWorker, recheckAfterHide, retriedVisible;
     private long workerId;
+    private long lastConfirmed;
     private String workerNetwork, shownTitle;
-    private String scheduledTitle;
-    private long refreshScheduledAt;
+    private String fallbackTitle;
+    private long refreshFallbackAt;
     private Work active;
     String notificationKey;
 
@@ -123,7 +124,7 @@ final class EngineWork {
     void finishWorker(long owner, boolean allowContinuation) {
         if (owner != workerId) return;
         workerAttached = false;
-        clearScheduledNotification();
+        if (!visible) clearBoundNotification();
         if (!visible && workerNetwork != null && !allowContinuation) {
             cancelledWorker = true;
             endProtection(false);
@@ -238,15 +239,20 @@ final class EngineWork {
         if (closed || cancelledWorker) return;
         if (valid) {
             if (result != null && result != Work.OFFER_PENDING) {
+                lastConfirmed = SystemClock.elapsedRealtime();
                 active = result;
                 main.removeCallbacks(releaseStarted);
                 if (foreground) refresh();
                 else if (!requesting && !denied) requestStart();
-                else if (denied) showScheduledNotification();
+                else if (denied) showBoundNotification();
             } else if (!syncing || active == null) {
                 boolean wasActive = active != null;
                 endProtection(wasActive);
             }
+        } else if (active != null && !syncing && SystemClock.elapsedRealtime() - lastConfirmed >= 30_000) {
+            // An unavailable local status endpoint must not leave a stale job in the
+            // foreground indefinitely. Transfer hooks and journal changes can confirm it again.
+            endProtection(true);
         }
         if (repeat) {
             repeat = false;
@@ -294,7 +300,7 @@ final class EngineWork {
                     service.startForeground(NOTIFICATION, card);
                 }
                 foreground = true;
-                scheduledTitle = null; // Android replaced the same notification ID.
+                fallbackTitle = null; // Android replaced the same notification ID.
                 shownTitle = active.title;
             } catch (IllegalStateException | SecurityException restricted) {
                 promotionDenied(restricted);
@@ -313,7 +319,7 @@ final class EngineWork {
         requesting = false;
         denied = true;
         releaseCpu();
-        showScheduledNotification();
+        showBoundNotification();
         // On a return immediately after a quota timeout, Android can accept the
         // start request before it resets the previous budget for startForeground.
         if (visible && !retriedVisible) {
@@ -335,28 +341,28 @@ final class EngineWork {
         retriedVisible = false;
     }
 
-    private void showScheduledNotification() {
-        if (!workerAttached || active == null || foreground) return;
+    private void showBoundNotification() {
+        if (active == null || foreground) return;
         long now = SystemClock.elapsedRealtime();
-        if (active.title.equals(scheduledTitle) && now < refreshScheduledAt) return;
+        if (active.title.equals(fallbackTitle) && now < refreshFallbackAt) return;
         NotificationManager manager = service.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled() || (Build.VERSION.SDK_INT >= 33 &&
                 service.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED)) return;
-        // JobScheduler owns this window. The short expiry also covers abrupt process death.
+        // A binding still owns this transfer. The expiry covers abrupt process death.
         try {
             manager.notify(NOTIFICATION, notification(active.title, 30_000));
-            scheduledTitle = active.title;
-            refreshScheduledAt = now + 15_000;
+            fallbackTitle = active.title;
+            refreshFallbackAt = now + 15_000;
         } catch (SecurityException revoked) {
-            clearScheduledNotification();
+            clearBoundNotification();
         }
     }
 
-    private void clearScheduledNotification() {
-        if (scheduledTitle == null) return;
+    private void clearBoundNotification() {
+        if (fallbackTitle == null) return;
         service.getSystemService(NotificationManager.class).cancel(NOTIFICATION);
-        scheduledTitle = null;
+        fallbackTitle = null;
     }
 
     private Notification notification(String title, long expiresAfter) {
@@ -382,7 +388,7 @@ final class EngineWork {
 
     private void endProtection(boolean finished) {
         active = null;
-        clearScheduledNotification();
+        clearBoundNotification();
         if (finished && visible) resetPromotion();
         if (foreground) {
             service.stopForeground(Service.STOP_FOREGROUND_REMOVE);
