@@ -12,6 +12,7 @@ alias=$3
 [[ "$tag" =~ ^android-[[:alnum:]._-]+-[1-9][0-9]*$ && -f "$keystore" ]]
 repo=parseh-io/Parseh-android
 cd "$(dirname "$0")/.."
+source tools/android-env.sh
 release_url=$(gh release view "$tag" -R "$repo" --json apiUrl --jq .apiUrl)
 release_id=${release_url##*/}
 [[ "$release_id" =~ ^[0-9]+$ ]]

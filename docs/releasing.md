@@ -34,13 +34,11 @@ python3 tools/payload.py --variant debug --checkout ../Parseh --output build/pay
 
 1. Use the native dependency release pinned in `gradle/wheelhouse.lock`. To prepare a new wheelhouse, run `tools/wheels/build.sh /absolute/output/wheelhouse`, then `python3 tools/wheels/package.py /absolute/output/wheelhouse parseh-android-wheels-cp312.zip`. Publish the wheelhouse, checksum and corresponding sources together as a dependency prerelease. Set its tag and SHA-256 in the lock. [Native sources and model notices](native-sources.md)
 2. Commit the release inputs and the Android build number, and tag the commit locally, e.g. `git tag -a android-a0.7.2-3 -m "Parseh for Android a0.7.2 (3)"`. Don't push yet.
-3. Run the release check. It needs the Android SDK with Build Tools 37.0.0 and the API 36 Google APIs x86_64 system image, JDK 21, GitHub CLI, jq, and the computer-side job tools: ffmpeg, XeLaTeX with `siunitx` and `physics`, dvisvgm and poppler-utils. The first run creates two emulators (Pixel 7 and Pixel Tablet), a Python environment for the suites and a wheelhouse cache under `build/release-check/`. It takes about 50 minutes and needs no attention. `PARSEH_BUILD_PYTHON` names a Python 3.12 for Chaquopy's build and for the suites' environment.
+3. Run the release check. It needs the Android SDK with Build Tools 37.0.0 and the API 36 Google APIs x86_64 system image, JDK 21, GitHub CLI, jq, and the computer-side job tools: ffmpeg, XeLaTeX with `siunitx` and `physics`, dvisvgm and poppler-utils. The first run creates two emulators (Pixel 7 and Pixel Tablet), a Python environment for the suites and a wheelhouse cache under `build/release-check/`. It takes about 50 minutes and needs no attention. `source tools/android-env.sh` sets up the Android SDK, JDK 21 and Python 3.12 on the owner's machine, and says if one is missing. The release scripts also load it themselves. To use other paths, set `ANDROID_HOME`, `JAVA_HOME` or `PARSEH_BUILD_PYTHON` before loading it. [Environment](../tools/android-env.sh)
 
    ```sh
    cd /home/bruno/allCoding/HelperSoftware/Parseh-android
-   export ANDROID_HOME=/home/bruno/Android/Sdk
-   export JAVA_HOME=/home/bruno/jdks/temurin-21
-   export PARSEH_BUILD_PYTHON=/home/bruno/miniconda3/envs/python312_base/bin/python3.12
+   source tools/android-env.sh
    tools/release-check.sh android-a0.7.2-3
    ```
 
@@ -60,10 +58,7 @@ The suites also test an **in-place update** of a disposable install containing a
 
    ```sh
    cd /home/bruno/allCoding/HelperSoftware/Parseh-android
-   export ANDROID_HOME=/home/bruno/Android/Sdk
-   export ANDROID_SDK_ROOT="$ANDROID_HOME"
-   export JAVA_HOME=/home/bruno/jdks/temurin-21
-   export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/37.0.0:$PATH"
+   source tools/android-env.sh
 
    tools/sign-candidate.sh android-a0.7.2-3 /home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12 parseh
    ```

@@ -15,9 +15,7 @@ tag=$1
 cd "$(dirname "$0")/.."
 root=$PWD
 commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}" "${JAVA_HOME:?Set JAVA_HOME to JDK 21}"
-export ANDROID_SDK_ROOT=$ANDROID_HOME
-export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+source tools/android-env.sh
 tools="$ANDROID_HOME/build-tools/37.0.0"
 
 missing=()
