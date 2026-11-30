@@ -2,6 +2,7 @@
 package io.parseh.app;
 
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -112,6 +113,11 @@ final class AndroidBridge {
                 reply.done(null);
                 break;
             case "jobSent": reply.done(activity.jobSent()); break;
+            case "wantsNotifications":
+                activity.wantsNotifications(args.optString("why"), allowed -> reply.done(allowed));
+                break;
+            case "copyText": copyText(args.getString("text"), reply); break;
+            case "pasteText": reply.done(pasteText()); break;
             case "theme": activity.systemColor(args.getString("color")); reply.done(null); break;
             case "layout": activity.deliverInsets(); reply.done(null); break;
             case "backgroundSync": reply.done(Background.choice(activity)); break;
@@ -133,6 +139,28 @@ final class AndroidBridge {
                 break;
             default: throw new IllegalArgumentException("Unknown Android bridge call");
         }
+    }
+
+    // Through the system clipboard directly, so the page learns when a long text did not fit.
+    private void copyText(String text, Reply reply) throws Exception {
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Parseh", text));
+        } catch (RuntimeException tooLarge) {
+            throw new IOException("The system clipboard did not take this text (" + text.length() + " characters)");
+        }
+        String held = pasteText();
+        if (held == null || !held.equals(text))
+            throw new IOException("The system clipboard kept " + (held == null ? 0 : held.length()) + " of "
+                    + text.length() + " characters");
+        reply.done(true);
+    }
+
+    private String pasteText() {
+        ClipData clip = activity.getSystemService(ClipboardManager.class).getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        CharSequence text = clip.getItemAt(0).coerceToText(activity);
+        return text == null || text.length() == 0 ? null : text.toString();
     }
 
     static String safeName(String raw) {
@@ -210,7 +238,8 @@ final class AndroidBridge {
                 });
             } else {
                 Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".files", t.file);
-                Intent share = new Intent(Intent.ACTION_SEND).setType(t.type).putExtra(Intent.EXTRA_STREAM, uri)
+                String shareType = t.type.startsWith("text/") ? "text/plain" : t.type;
+                Intent share = new Intent(Intent.ACTION_SEND).setType(shareType).putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 share.setClipData(ClipData.newRawUri(t.name, uri));
                 if (!t.text.isEmpty()) share.putExtra(Intent.EXTRA_TEXT, t.text);

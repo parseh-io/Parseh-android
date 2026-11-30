@@ -60,6 +60,13 @@
         deviceId: () => deviceId, version: () => version, pickFile,
         save: (name, mime, bytes) => transfer('save', name, mime, bytes, ''),
         share: (name, mime, bytes, text) => transfer('share', name, mime, bytes, text || ''),
+        // A text handed to Android's share sheet as a file, with a one-line message for the receiving app.
+        shareFile: (name, mime, text, message) => transfer('share', name, mime || 'text/plain',
+            new Blob([String(text)], {type: mime || 'text/plain'}), message || ''),
+        // Resolves true only when the system clipboard holds the whole text; rejects with the reason otherwise.
+        copyText: text => call('copyText', {text: String(text)}),
+        // The clipboard's text, or null when it holds none.
+        pasteText: () => call('pasteText'),
         saveUrl: (path, name) => call('saveUrl', {path, name}),
         notify: (title, text, link) => call('notify', {title, text, link}),
         scanCode: () => call('scanCode'), freeSpace: () => call('freeSpace'),
@@ -75,6 +82,17 @@
         if (!checkJobs || !event.detail || !event.detail.id) return;
         call('jobSent').then(asked => { if (asked) checkJobs = false; }).catch(() => {});
     });
+    // The page says when notifications start to matter (the first pairing, the first sync) and why.
+    // Android asks once, after the page's sentence. detail: {why: "<sentence>"}.
+    const heard = new WeakSet();
+    function wantsNotifications(event) {
+        if (heard.has(event)) return;
+        heard.add(event);
+        const why = event.detail && typeof event.detail.why === 'string' ? event.detail.why : '';
+        call('wantsNotifications', {why}).catch(() => {});
+    }
+    window.addEventListener('parseh:wants-notifications', wantsNotifications);
+    document.addEventListener('parseh:wants-notifications', wantsNotifications);
     document.addEventListener('parseh:bridge', () => call('layout').catch(() => {}));
     let lastColor;
     function theme() {
