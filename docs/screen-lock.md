@@ -121,3 +121,36 @@ The a0.7.2 proposal in the upstream checkout's `TODOs/PROMPT-a0.7.2.md`, W2 and 
 Parseh a0.7.2 delivered both requests: the Markdown page keeps the picked file, and `/__work` with `ParsehApp.busy()`/`idle()` replaced the shell's version-specific observation. Build 3 pins a0.7.2. [Build 3 validation](validation-a0.7.2.md)
 
 Build 2 consumes the a0.7.1 release. All code for pairing, transfers, checkpoints, job execution, drafts and mobile pages comes from that release.
+
+## Build 4: Parseh stays in recent apps
+
+From build 4, Parseh stays alive until the person removes it from recent apps. The owner chose this on 30 November 2026 because the page lost its place while the person was in a chatbot app. While the activity is resumed it sends `EngineService` a keep request (`io.parseh.app.KEEP`). The engine then runs as a foreground service of type `specialUse`. No other type fits an open session that waits for the person. Unlike `dataSync`, `specialUse` has no daily budget, so Android 15's six-hour limit cannot end a kept session. The manifest's `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` says why. The service also binds a no-op `KeepService` in the page's process. That gives the page process and its WebView the same importance as the engine, so Android does not reclaim the page while the person is in another app.
+
+The required card reads "Parseh is ready". It is posted on its own low-importance channel, "Parseh is open", with no sound or vibration, and the person can silence that channel alone. Tapping the card returns to the task as it was. Its **Close Parseh** action ends the keep and removes the task. Swiping Parseh away from recent apps (`onTaskRemoved` for the main task) ends it in the same way. Work already under way keeps the card with its progress until it finishes, under the existing `dataSync` promotion. While kept, the work card replaces the ready card on the same notification ID and the service stays `specialUse`. Back at the root page now sends the task to the background, as Android does since version 12, instead of finishing the activity. The card is re-posted on every resume, so it appears as soon as notifications are allowed.
+
+If Android kills the page's process anyway, the activity returns to the remembered page with no "Starting…" splash while the engine is alive. If the WebView's renderer is lost (`onRenderProcessGone`), the activity rebuilds the WebView and opens the same page. If the same page takes the renderer down again within 30 seconds, it opens the home page instead. Restoring what was on the page is the page's own draft (Parseh a0.7.3, P3.6).
+
+`acceptance.py --only stays-alive` checks all of this on each cell:
+
+- ten minutes in another app: same process, same document, no splash;
+- the page's process killed;
+- a renderer crash;
+- both processes killed;
+- Close from the card and a swipe from recent apps.
+
+### Idle cost, one hour in recent apps
+
+[`tools/acceptance/measure-idle.sh`](../tools/acceptance/measure-idle.sh) installs a release APK signed with a throwaway key on a fresh Pixel 7 emulator (API 36, Google APIs, x86_64). It opens Parseh and waits four minutes for its first start. It then goes Home, turns the screen off, unplugs the virtual battery, resets BatteryStats and samples every five minutes for 60 minutes.
+
+On 30 November 2026 two identical AVDs ran at the same time: one with build 3 (`a0.7.2 (3)`, the tagged release APK) and one with this branch at `c244be5` (same payload).
+
+| | Build 3 | Build 4 (kept) |
+|---|---:|---:|
+| Engine alive after the hour | no: stopped 30 s after Home | yes, same process |
+| Page process alive after the hour | yes, as a cached process | yes, same process |
+| Total PSS (page, engine and renderer) at 5 min → 60 min | 148.5 → 130.0 MiB | 262.0 → 259.8 MiB |
+| CPU time of both processes over the hour (`/proc`) | 0.10 s (engine gone) | 1.28 s (engine 1.14 s) |
+| CPU time of the app's UID, BatteryStats | 0.58 s, including one hourly sync job of 1.6 s wall time | 1.37 s |
+| Modeled charge, BatteryStats | 0.0047 mAh | 0.0029 mAh |
+
+Keeping Parseh costs the engine's memory, about 115 MiB more PSS, for as long as the app stays in recent apps. It also costs about one second of CPU an hour, almost all of it the `/__work` long poll that Parseh answers every 20 seconds. The modeled charge is negligible for both builds. Build 3's figure is the higher of the two only because its hourly sync job ran during that hour. These are emulator figures for comparing builds. They do not measure a real phone's drain.
