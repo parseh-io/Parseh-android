@@ -11,7 +11,6 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 import zipfile
 import zipimport
@@ -113,8 +112,7 @@ def launch(home_path, device, name, inbox, key):
 
     threading.Thread(target=serve_thread, daemon=True, name="parseh-http").start()
     origin = f"http://127.0.0.1:{port}"
-    # a0.7.2 answers readiness without reading a shelf. A release without the door builds the hub instead.
-    door = "/__ready"
+    # Parseh answers readiness without reading a shelf.
     http = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -123,15 +121,9 @@ def launch(home_path, device, name, inbox, key):
         # Only disclose the key once *our* server owns this socket.
         listener = serve.studio.SERVER.get("instance")
         if listener and listener.server_address == ("127.0.0.1", port):
-            request = Request(origin + door, headers={"Cookie": "parseh_app_key=" + key})
-            try:
-                with http.open(request, timeout=10) as response:
-                    ready = response.status == 200 and (door == "/" or json.loads(response.read()).get("ok") is True)
-            except HTTPError as error:
-                if error.code != 404 or door == "/":
-                    raise
-                door = "/"
-                continue
+            request = Request(origin + "/__ready", headers={"Cookie": "parseh_app_key=" + key})
+            with http.open(request, timeout=10) as response:
+                ready = response.status == 200 and json.loads(response.read()).get("ok") is True
             if ready:
                 replace_bytes(port_file, str(port).encode("ascii"))
                 return origin
@@ -149,61 +141,3 @@ def sync_once():
     syncexchange.sync_now(wait=True)
     syncjobs.step()
 
-
-def watch_work(changed):
-    """Subscribe to released completion hooks and locate the two filesystem event sources."""
-    import syncexchange
-    import syncheavy
-    import syncjobs
-    def inspect(*unused):
-        changed.run()
-    for callbacks in (syncexchange.BEFORE_PULL, syncexchange.AFTER_PULL, syncexchange.AFTER_PUSH, syncheavy.ON_END):
-        callbacks.append(inspect)
-    return [syncjobs._path(), syncheavy._home()]  # _home creates the cache even before the first fetch.
-
-
-def active_transfer():
-    """a0.7.1 exposes pulls/fetches in status(), but marks the partner idle during push.
-
-    Observe the released per-partner mutex, shared by all three paths. Reading it
-    never acquires a transfer lock or enumerates the shelf. The scheduler worker
-    covers the handover from pull to push. Only the shell's adapter knows this
-    version-specific detail.
-    """
-    import syncexchange as exchange
-    with exchange._LOCK:
-        home = exchange._home()
-        partner = next((pid for (root, pid), lock in exchange._PLOCKS.items()
-                        if root == home and lock.locked()), None)
-        if partner is None:
-            partner = next((pid for pid, worker in exchange._SCHED["workers"].copy().items()
-                            if worker.is_alive()), None)
-    if partner:
-        return exchange._name(partner)
-    # An individual omitted file uses its own transfer queue, outside exchange's unit locks.
-    import syncheavy
-    for job in syncheavy.fetching():
-        if job["state"] == "fetching":
-            if job.get("partner"):
-                return exchange._name(job["partner"])
-            # a0.7.1 records the actual source after the last chunk. If there are
-            # several possible computers, do not guess which one is supplying it.
-            sources = syncheavy._partner_order(job["unit"])
-            return exchange._name(sources[0]) if len(sources) == 1 else "a computer"
-    return ""
-
-
-def result_bytes(job):
-    """Observe only the partial outputs of this install's accepted job during collection."""
-    import syncjobs
-    if len(job) != 16 or any(ch not in "0123456789abcdef" for ch in job):
-        return 0
-    total = 0
-    for folder, _, files in os.walk(syncjobs._files_dir(job)):
-        for name in files:
-            if name.endswith(".part"):
-                try:
-                    total += os.path.getsize(os.path.join(folder, name))
-                except FileNotFoundError:
-                    pass  # The collector just renamed the complete output.
-    return total

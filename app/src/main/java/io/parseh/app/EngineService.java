@@ -133,7 +133,7 @@ public final class EngineService extends Service {
         }
         startup.complete(result);
         if (!result.containsKey("error"))
-            main.post(() -> work.ready(new Engine.Endpoint(result), engine));
+            main.post(() -> work.ready(new Engine.Endpoint(result)));
     }
 
     @Override public IBinder onBind(Intent intent) {

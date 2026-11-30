@@ -106,8 +106,8 @@ def active_notification(target):
 
 
 def work_door(page):
-    """Parseh a0.7.2 and later report work at /__work. Older pinned releases use the shell's own observer."""
-    return page.js("fetch('/__work').then(r => r.ok)")
+    """Parseh reports its work at /__work. The shell's notification follows that snapshot."""
+    assert page.js("fetch('/__work').then(r => r.ok)"), "Parseh does not answer /__work"
 
 
 def card(target, key):
@@ -121,7 +121,7 @@ def card(target, key):
 
 
 def assert_progress_card(target, key, title, line):
-    """The a0.7.2 notification names the partner, the direction, the shelf title and the byte count."""
+    """The notification names the partner, the direction, the shelf title and the byte count."""
     shown_title, text, permille, dump = card(target, key)
     assert shown_title and title in shown_title, dump[:3000]
     assert text and re.search(line, text) and " of " in text and "MiB" in text, dump[:3000]
@@ -251,13 +251,13 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
         notification = target.adb("shell", "cmd", "notification", "get", shlex.quote(key))
         name = api("/settings/api/devices/state", {})["this"]["name"]
         assert "Parseh is syncing with " + name in notification, notification[:3000]
-        if work_door(page):
-            def receiving():
-                text = card(target, active_notification(target) or key)[1] or ""
-                return text.startswith("Receiving lock-") and "MiB" in text
-            until("notification with the shelf title and bytes received", receiving, 30)
-            print("Notification:", assert_progress_card(target, active_notification(target) or key,
-                                                        "Parseh is syncing with " + name, r"^Receiving lock-"), flush=True)
+        work_door(page)
+        def receiving():
+            text = card(target, active_notification(target) or key)[1] or ""
+            return text.startswith("Receiving lock-") and "MiB" in text
+        until("notification with the shelf title and bytes received", receiving, 30)
+        print("Notification:", assert_progress_card(target, active_notification(target) or key,
+                                                    "Parseh is syncing with " + name, r"^Receiving lock-"), flush=True)
     last_report = locked
     while len(host.chunks(digests)) < 48:
         elapsed = time.monotonic() - locked
@@ -291,7 +291,7 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
 
 
 def visible_sync(target, page, stack, host, port, api):
-    """With the app on screen, the page's own busy() line reaches the ongoing notification (a0.7.2)."""
+    """With the app on screen, the page's own busy() line reaches the ongoing notification."""
     files, sha = host.seed("film", "visible-film", 8 * MIB, 1.5)
     peer = pair_partner(target, page, stack, port, api)
     page.api("/settings/api/devices/sync-now", {"partner": peer})

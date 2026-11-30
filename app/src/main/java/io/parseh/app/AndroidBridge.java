@@ -111,7 +111,6 @@ final class AndroidBridge {
                 activity.runOnUiThread(() -> activity.pageWork(null));
                 reply.done(null);
                 break;
-            case "jobPermissionNeeded": reply.done(activity.needsJobPermission()); break;
             case "jobSent": reply.done(activity.jobSent()); break;
             case "theme": activity.systemColor(args.getString("color")); reply.done(null); break;
             case "layout": activity.deliverInsets(); reply.done(null); break;

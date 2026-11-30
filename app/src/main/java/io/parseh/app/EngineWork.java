@@ -11,17 +11,12 @@ import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.os.Build;
-import android.os.FileObserver;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
-import com.chaquo.python.PyObject;
-import java.io.File;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -42,19 +37,14 @@ final class EngineWork {
     private final Runnable retryVisible = this::retryVisiblePromotion;
     private final Runnable redraw = this::redraw;
     private Engine.Endpoint endpoint;
-    private PyObject python;
-    private FileObserver journal, heavyFiles;
-    private File jobsFile;
-    private Map<String, JobProgress> lastJobs = new HashMap<>();
-    private boolean reading, repeat, requesting, foreground, started, denied, closed;
+    private boolean requesting, foreground, started, denied, closed;
     private volatile boolean visible, workerAttached;
     private boolean syncing, cancelledWorker, recheckAfterHide, retriedVisible;
     private long workerId;
     private long lastConfirmed;
     private String workerNetwork, shownTitle, shownCard;
     private long shownAt;
-    // a0.7.2 and later: the engine's own work door, read by a long poll. Null until known.
-    private Boolean door;
+    // The engine's own work door, read by a long poll.
     private Thread watcher;
     private JSONObject snapshot, pageRecord;
     private boolean snapshotValid;
@@ -71,61 +61,17 @@ final class EngineWork {
         transferLock.setReferenceCounted(false);
     }
 
-    void ready(Engine.Endpoint endpoint, PyObject python) {
-        this.endpoint = endpoint;
-        this.python = python;
-        reader.execute(() -> {
-            try {
-                JSONObject first = endpoint.request("/__work", null, 5_000);
-                main.post(() -> watchDoor(first));
-                return;
-            } catch (Engine.Status missing) {
-                if (missing.code != 404) Log.w("Parseh", "Unexpected answer from /__work", missing);
-            } catch (Exception error) {
-                Log.w("Parseh", "Could not read /__work; using the release observer", error);
-            }
-            main.post(() -> door = false);
-            Runnable changed = () -> main.post(poll);
-            String[] paths = python.callAttr("watch_work", changed).toJava(String[].class);
-            File jobs = new File(paths[0]);
-            jobsFile = jobs;
-            main.post(() -> {
-                if (closed) return;
-                // Parseh writes jobs.json.tmp and atomically moves it over jobs.json.
-                journal = new FileObserver(jobs.getParent(), FileObserver.MOVED_TO) {
-                    @Override public void onEvent(int mask, String name) {
-                        if (jobs.getName().equals(name)) changed.run();
-                    }
-                };
-                journal.startWatching();
-                // syncheavy appends to a .part for both a first fetch and a resumed one.
-                heavyFiles = new FileObserver(paths[1], FileObserver.OPEN) {
-                    @Override public void onEvent(int mask, String name) {
-                        if (name != null && name.endsWith(".part")) changed.run();
-                    }
-                };
-                heavyFiles.startWatching();
-                inspect();
-            });
-        });
-    }
-
-    /** Parseh a0.7.2's snapshot is authoritative. Its cursor makes each read wait for a change. */
-    private void watchDoor(JSONObject first) {
+    /** Parseh's /__work snapshot is authoritative. Its cursor makes each read wait for a change. */
+    void ready(Engine.Endpoint endpoint) {
         if (closed) return;
-        door = true;
+        this.endpoint = endpoint;
         watcher = new Thread(() -> {
             String cursor = null;
-            JSONObject latest = first;
             while (!closed) {
                 try {
-                    if (latest == null) {
-                        String query = cursor == null ? "" : "?after=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8.name());
-                        // Parseh holds an unchanged cursor for at most 20 seconds.
-                        latest = endpoint.request("/__work" + query, null, 30_000);
-                    }
-                    JSONObject arrived = latest;
-                    latest = null;
+                    String query = cursor == null ? "" : "?after=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8.name());
+                    // Parseh holds an unchanged cursor for at most 20 seconds.
+                    JSONObject arrived = endpoint.request("/__work" + query, null, 30_000);
                     String next = arrived.optString("cursor", null);
                     if (next == null || !next.equals(cursor)) main.post(() -> snapshotArrived(arrived, true));
                     cursor = next;
@@ -216,39 +162,16 @@ final class EngineWork {
 
     private void inspect() {
         main.removeCallbacks(poll);
-        if (closed || python == null || cancelledWorker) return;
+        if (closed || endpoint == null || cancelledWorker) return;
         if (!visible && workerNetwork != null && !networkAvailable(workerNetwork)) {
             finishWorker(workerId, false);
             return;
         }
-        if (Boolean.TRUE.equals(door)) {
-            if (!reading) observed(snapshotValid ? fromSnapshot(snapshot) : null, snapshotValid);
-            return;
-        }
-        if (door == null) {
-            // Until ready() knows which observer this release supports, keep the binding's own sync alive.
-            if (syncing || active != null) main.postDelayed(poll, POLL_MS);
-            return;
-        }
-        if (reading) {
-            repeat = true;
-            return;
-        }
-        reading = true;
-        reader.execute(() -> {
-            try {
-                String partner = python.callAttr("active_transfer").toString();
-                Work result = partner.isEmpty() ? sentJob() : new Work("Parseh is syncing with " + partner, true);
-                main.post(() -> observed(result, true));
-            } catch (Exception error) {
-                Log.w("Parseh", "Could not read transfer activity", error);
-                main.post(() -> observed(null, false));
-            }
-        });
+        // Until the first snapshot arrives, the binding's own sync stays alive.
+        observed(snapshotValid ? fromSnapshot(snapshot) : null, snapshotValid);
     }
 
     private static final class Work {
-        static final Work OFFER_PENDING = new Work(null, false);
         final String title;
         final boolean transferring;
         String text = "Your computers", more = null;
@@ -335,70 +258,10 @@ final class EngineWork {
         return result;
     }
 
-    private static final class JobProgress {
-        final String stage;
-        final String position;
-        final long lastMoved;
-
-        JobProgress(JobProgress previous, String stage, String position, long now) {
-            this.stage = stage;
-            this.position = position;
-            // The released API retains stale stage and byte counts after an interrupted offer.
-            // A new observation establishes a baseline. Only a transition or changed bytes confirms work.
-            if (previous == null) lastMoved = -1;
-            else if (!stage.equals(previous.stage) || !position.equals(previous.position)) lastMoved = now;
-            else lastMoved = previous.lastMoved;
-        }
-
-        boolean transferring(long now) {
-            // syncjobs.TIMEOUT is 10 seconds per partner request in a0.7.1, plus one poll to observe its result.
-            return lastMoved >= 0 && now - lastMoved <= 10_000 + POLL_MS;
-        }
-    }
-
-    private Work sentJob() throws Exception {
-        // A fresh shelf has no sent jobs. The first journal rename wakes the observer.
-        if (jobsFile != null && !jobsFile.exists()) {
-            lastJobs.clear();
-            return null;
-        }
-        JSONArray jobs = endpoint.request("/__jobs/list", null, 2_000).getJSONArray("jobs");
-        long now = SystemClock.elapsedRealtime();
-        Map<String, JobProgress> current = new HashMap<>();
-        Work following = null;
-        Work transfer = null;
-        for (int i = 0; i < jobs.length(); i++) {
-            JSONObject job = jobs.getJSONObject(i);
-            String id = job.getString("id");
-            if ("taken".equals(job.optString("state")) && !"person".equals(job.optString("waits"))) {
-                String name = job.isNull("taken_by_name") ? "a computer" : job.getString("taken_by_name");
-                following = new Work("Following work on " + name, false);
-                long received = python.callAttr("result_bytes", id).toLong();
-                JobProgress progress = new JobProgress(lastJobs.get(id), "receiving", Long.toString(received), now);
-                current.put(id, progress);
-                if (received > 0 && progress.transferring(now)) transfer = new Work("Receiving work from " + name, true);
-            } else if ("waiting".equals(job.optString("state"))) {
-                String stage = job.optString("stage");
-                JobProgress progress = new JobProgress(lastJobs.get(id), stage, job.optString("sending"), now);
-                current.put(id, progress);
-                if (!job.isNull("asked_of")) {
-                    if (following == null) following = Work.OFFER_PENDING;
-                    if ("sending".equals(stage) && progress.transferring(now)) {
-                        String name = job.isNull("asked_of_name") ? "a computer" : job.getString("asked_of_name");
-                        transfer = new Work("Sending work to " + name, true);
-                    }
-                }
-            }
-        }
-        lastJobs = current;
-        return transfer == null ? following : transfer;
-    }
-
     private void observed(Work result, boolean valid) {
-        reading = false;
         if (closed || cancelledWorker) return;
         if (valid) {
-            if (result != null && result != Work.OFFER_PENDING) {
+            if (result != null) {
                 lastConfirmed = SystemClock.elapsedRealtime();
                 active = result;
                 main.removeCallbacks(releaseStarted);
@@ -414,10 +277,7 @@ final class EngineWork {
             // foreground indefinitely. Transfer hooks and journal changes can confirm it again.
             endProtection(true);
         }
-        if (repeat) {
-            repeat = false;
-            inspect();
-        } else if (syncing || active != null || result == Work.OFFER_PENDING || recheckAfterHide ||
+        if (syncing || active != null || recheckAfterHide ||
                 (!valid && (visible || workerAttached))) {
             recheckAfterHide = false;
             main.postDelayed(poll, POLL_MS);
@@ -574,7 +434,6 @@ final class EngineWork {
         shownCard = null;
         if (finished && !visible && !workerAttached && notificationKey != null) {
             reader.execute(() -> {
-                if (jobsFile != null && !jobsFile.exists()) return;
                 try { Background.announce(service, endpoint, notificationKey, () -> !visible && !workerAttached); }
                 catch (Exception error) { Log.w("Parseh", "Could not announce finished jobs", error); }
             });
@@ -607,8 +466,6 @@ final class EngineWork {
         main.removeCallbacks(redraw);
         endProtection(false);
         if (watcher != null) watcher.interrupt();
-        if (journal != null) journal.stopWatching();
-        if (heavyFiles != null) heavyFiles.stopWatching();
         reader.shutdownNow();
     }
 }

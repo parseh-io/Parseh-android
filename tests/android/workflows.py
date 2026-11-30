@@ -99,13 +99,12 @@ def check_job(target, page, stack, peer, computer, token, deny):
     markdown = "::::latex\n\\fbox{Android $x^2+y^2=1$}\n::::\n"
     job = page.api("/__jobs/draw", dict(markdown=markdown, send_to=peer, title=title,
                                         job_meta=dict(link=path, thing=title)))["job"]["id"]
-    # Parseh a0.7.2 pages announce a successful submission with parseh:job-sent (Devkit.jobSent).
-    # The shell asks for notifications on that event. Older pages leave the shell to watch the job list.
-    if page.js("!!(window.Devkit && Devkit.jobSent)"):
-        page.js("window.parsehJobSent = 0; addEventListener('parseh:job-sent', () => window.parsehJobSent++); "
-                f"Devkit.jobSent({{id: {json.dumps(job)}, kind: 'draw'}}); window.parsehJobSent === 1")
-        print("Announced the sent job with parseh:job-sent; page bridge has busy():",
-              page.js("typeof ParsehBridge.busy === 'function'"), flush=True)
+    # Parseh pages announce a successful submission with parseh:job-sent (Devkit.jobSent).
+    # The shell asks for notifications on that event.
+    assert page.js("window.parsehJobSent = 0; addEventListener('parseh:job-sent', () => window.parsehJobSent++); "
+                   f"Devkit.jobSent({{id: {json.dumps(job)}, kind: 'draw'}}); window.parsehJobSent === 1"), \
+        "the page did not dispatch parseh:job-sent"
+    print("Announced the sent job with parseh:job-sent", flush=True)
     if int(target.adb("shell", "getprop", "ro.build.version.sdk")) >= 33:
         permission(target, deny)
     target.adb("shell", "input", "keyevent", "KEYCODE_HOME")

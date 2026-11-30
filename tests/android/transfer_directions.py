@@ -64,9 +64,9 @@ def fetch_one(target, page, host, peer, denied):
     assert not host.chunks({sha}), "inventory fetched the bytes before the individual fetch"
     jobs = page.api("/m/holds/api/fetch-files", {"unit": owner, "inners": ["media.mp4"]})["jobs"]
     assert len(jobs) == 1 and jobs[0]["sha"] == sha and jobs[0]["state"] in ("waiting", "fetching"), jobs
-    door = work_door(page)
+    work_door(page)
     duration = locked(target, host, sha, "chunks.jsonl", denied, "individual fetch",
-                      ("Parseh is fetching a file from ", r"^(Receiving|Saving) " + name) if door else None)
+                      ("Parseh is fetching a file from ", r"^(Receiving|Saving) " + name))
     check_files(target, files)
     assert any(f["inner"] == "media.mp4" and f["here"] for f in page.api(path)["files"])
     page.api("/m/holds/api/light", {"kinds": {"video": False}})
@@ -96,18 +96,14 @@ def upload(target, page, host, peer, denied):
     assert not (host.tree / folder).exists()
     page.api("/settings/api/devices/sync-now", {"partner": peer})
     until("computer to accept a real sync.put", lambda: host.chunks({sha}, "uploads.jsonl"), 150)
-    door = work_door(page)
-    if not door:
-        overview = page.api("/settings/api/devices/overview", {})
-        assert overview["status"]["partners"][peer]["state"] == "idle", "expected the released pull/push status gap"
+    work_door(page)
     duration = locked(target, host, sha, "uploads.jsonl", denied, "device upload",
-                      ("Parseh is syncing with ", r"^Sending " + name) if door else None)
+                      ("Parseh is syncing with ", r"^Sending " + name))
     for rel, expected in files.items():
         with (host.tree / rel).open("rb") as stream:
             assert hashlib.file_digest(stream, "sha256").hexdigest() == expected, rel
     check_files(target, files)
-    observer = "/__work kept the sync busy through its send" if door else "calls-only sync reported idle during push"
-    print(f"PASS: {observer}; computer received {SIZE} verified bytes "
+    print(f"PASS: /__work kept the sync busy through its send; computer received {SIZE} verified bytes "
           f"with the engine in the foreground and the screen still locked at {duration:.1f}s", flush=True)
 
 
