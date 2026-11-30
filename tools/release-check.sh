@@ -2,9 +2,12 @@
 # Run every release check for a tag on this machine and record the result.
 # tools/sign-candidate.sh signs only a draft whose unsigned APK is the one checked here.
 # SPDX-License-Identifier: GPL-3.0-or-later
-set -euo pipefail
+set -Eeuo pipefail
+# --retry keeps the checked build and reruns only the device cells that have not passed.
+retry=false
+if [[ "${1:-}" == --retry ]]; then retry=true; shift; fi
 if [[ $# != 1 ]]; then
-  echo 'Usage: tools/release-check.sh android-aX.Y.Z-BUILD' >&2
+  echo 'Usage: tools/release-check.sh [--retry] android-aX.Y.Z-BUILD' >&2
   exit 2
 fi
 tag=$1
@@ -37,20 +40,36 @@ done
 
 cache="$root/build/release-check"
 out="$cache/$tag"
-rm -rf -- "$out"
-git worktree prune
+unsigned="$out/app-release-unsigned.apk"
+app="$out/app-debug.apk"
+sender="$out/sender-debug.apk"
+if [[ $retry == true ]]; then
+  jq -e --arg commit "$commit" '.commit == $commit' "$out/host.json" >/dev/null 2>&1 &&
+    [[ "$(sha256sum "$unsigned" | cut -d' ' -f1)" == "$(jq -r .unsigned_sha256 "$out/host.json")" ]] || {
+    echo "Nothing to retry: run tools/release-check.sh $tag first." >&2
+    exit 1
+  }
+  rm -f "$out/record.json"
+else
+  rm -rf -- "$out"
+fi
 mkdir -p "$out/cells"
 record="$out/record.txt"
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$record"; }
 cleanup() {
   for port in 5554 5556; do adb -s "emulator-$port" emu kill >/dev/null 2>&1 || true; done
-  git -C "$root" worktree remove --force "$out/source" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'note "FAIL: release check stopped at line $LINENO: $BASH_COMMAND"' ERR
+if [[ $retry == true ]]; then
+  note "Retrying the device cells of $tag that have not passed"
+else
 note "Release check of $tag at $commit"
 
-# 1. Build from a clean checkout of the tag, exactly as GitHub does.
-git worktree add --detach "$out/source" "$commit" >/dev/null
+# 1. Build from a clean clone of the tag, exactly as GitHub does. A real .git directory
+#    lets the Android build record the commit in META-INF/version-control-info.textproto.
+git clone -q --no-checkout "$root" "$out/source"
+git -C "$out/source" checkout -q --detach "$commit"
 digest=$(jq -er .sha256 gradle/wheelhouse.lock)
 wheels="$cache/wheels-$digest"
 if [[ ! -s "$wheels/wheelhouse/models/spacy_ontonotes.zip" ]]; then
@@ -63,9 +82,6 @@ note "Building release, debug and share-sender APKs"
 (cd "$out/source" && SOURCE_DATE_EPOCH=0 PYTHONHASHSEED=0 ./gradlew "${gradle_args[@]}" \
   :app:assembleRelease :app:assembleDebug :tests:sender:assembleDebug) > "$out/build.log" 2>&1 || {
   note "FAIL: build (see $out/build.log)"; exit 1; }
-unsigned="$out/app-release-unsigned.apk"
-app="$out/app-debug.apk"
-sender="$out/sender-debug.apk"
 cp "$out/source/app/build/outputs/apk/release/app-release-unsigned.apk" "$unsigned"
 cp "$out/source/app/build/outputs/apk/debug/app-debug.apk" "$app"
 cp "$out/source/tests/sender/build/outputs/apk/debug/sender-debug.apk" "$sender"
@@ -88,12 +104,21 @@ host "release identity" python3 tools/release_apk.py "$tag" "$unsigned"
 # 3. The computer side of the device suites: Parseh's own fixtures at the pinned commit, and its job tools.
 upstream_commit=$(unzip -p "$unsigned" assets/parseh.zip > "$out/parseh.zip" && unzip -p "$out/parseh.zip" '*/.parseh-release.json' | jq -er .commit)
 [[ "$upstream_commit" =~ ^[0-9a-f]{40}$ ]]
-mkdir -p "$out/upstream"
-gh api "repos/parseh-io/Parseh/tarball/$upstream_commit" | tar -xz -C "$out/upstream" --strip-components=1
+# A git fetch, not GitHub's tarball: the tarball leaves out tests/, which Parseh marks export-ignore.
+git init -q "$out/upstream"
+git -C "$out/upstream" fetch -q --depth 1 https://github.com/parseh-io/Parseh.git "$upstream_commit"
+git -C "$out/upstream" checkout -q --detach FETCH_HEAD
+test -f "$out/upstream/tests/app_add_fixtures.py"
+jq -n --arg commit "$commit" --arg unsigned "$unsigned_sha" '{commit: $commit, unsigned_sha256: $unsigned}' > "$out/host.json"
+fi
+unsigned_sha=$(jq -r .unsigned_sha256 "$out/host.json")
 venv="$cache/venv"
-if [[ ! -x "$venv/bin/python" ]]; then
-  python3 -m venv "$venv"
+suite_python=${PARSEH_SUITE_PYTHON:-${PARSEH_BUILD_PYTHON:-$(command -v python3.12 || command -v python3)}}
+if ! "$venv/bin/python" -c 'import websockets, cryptography, numpy, PIL, fitz' 2>/dev/null; then
+  rm -rf -- "$venv"
+  "$suite_python" -m venv "$venv"
   "$venv/bin/pip" install -q 'websockets==15.0.1' cryptography numpy pillow 'PyMuPDF>=1.24'
+  "$venv/bin/python" -c 'import websockets, cryptography, numpy, PIL, fitz'
 fi
 
 # 4. Four device cells on fresh emulators: phone and tablet in parallel, each upright then sideways.
@@ -123,18 +148,44 @@ cell() {
   for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb -s "$serial" shell settings put global "$scale" 0.0
   done
+  # Keep the device log, across any adb reconnection, for diagnosing a failed cell.
+  ( while true; do
+      adb -s "$serial" wait-for-device
+      adb -s "$serial" logcat -b all -v threadtime
+      echo "--- adb lost $serial at $(date -u +%FT%TZ)"
+      sleep 1
+    done ) > "$out/cells/$label-$orientation.logcat" 2>&1 &
+  local logcat=$!
   local status=0
   SERIAL=$serial ORIENTATION=$orientation DENY_NOTIFICATIONS=$deny TIMEOUT_WORKER=$timeout \
     APP=$app SENDER=$sender UNSIGNED=$unsigned UPSTREAM="$out/upstream" PYTHON="$venv/bin/python" SOURCE="$out/source" \
     bash tools/acceptance/run-cell.sh > "$log" 2>&1 || status=$?
+  pkill -P "$logcat" 2>/dev/null || true
+  kill "$logcat" 2>/dev/null || true
   adb -s "$serial" emu kill >/dev/null 2>&1 || true
   wait "$pid" 2>/dev/null || true
   return "$status"
 }
+run_cell() {
+  local avd=$1 port=$2 label=$3 orientation=$4 deny=$5 timeout=$6 name="$3-$4"
+  if [[ "$(cat "$out/cells/$name.result" 2>/dev/null)" == pass ]]; then return 0; fi
+  # Keep an earlier attempt's logs beside the new ones.
+  local attempt=1
+  while [[ -e "$out/cells/attempt-$attempt/$name.log" ]]; do attempt=$((attempt + 1)); done
+  if [[ -e "$out/cells/$name.log" ]]; then
+    mkdir -p "$out/cells/attempt-$attempt"
+    mv "$out/cells/$name".* "$out/cells/attempt-$attempt/"
+  fi
+  if cell "$avd" "$port" "$label" "$orientation" "$deny" "$timeout"; then
+    echo pass > "$out/cells/$name.result"; note "PASS: $label $orientation"
+  else
+    echo fail > "$out/cells/$name.result"; note "FAIL: $label $orientation (see $out/cells/$name.log)"; return 1
+  fi
+}
 lane() {
   local avd=$1 port=$2 label=$3 upright_args=$4 sideways_args=$5 result=0
-  if cell "$avd" "$port" "$label" upright $upright_args; then note "PASS: $label upright"; else note "FAIL: $label upright (see $out/cells/$label-upright.log)"; result=1; fi
-  if cell "$avd" "$port" "$label" sideways $sideways_args; then note "PASS: $label sideways"; else note "FAIL: $label sideways (see $out/cells/$label-sideways.log)"; result=1; fi
+  run_cell "$avd" "$port" "$label" upright $upright_args || result=1
+  run_cell "$avd" "$port" "$label" sideways $sideways_args || result=1
   return "$result"
 }
 note "Running the four device cells"
