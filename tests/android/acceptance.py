@@ -400,7 +400,9 @@ def run():
                         help="run selected screen-lock checks with --only locked-sync")
     parser.add_argument("--timeout-worker", action="store_true",
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
-    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform"])
+    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive"])
+    parser.add_argument("--away-minutes", type=float, default=10,
+                        help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
     target = Target(args.serial)
     assert target.adb("shell", "getprop", "ro.kernel.qemu") == "1", "use a disposable emulator"
@@ -446,6 +448,10 @@ def run():
         assert page.js("ParsehApp.setBackgroundSync('open-only').then(v => v === 'open-only')")
         token = uuid.uuid4().hex[:8]
         doc = None
+        if args.only == "stays-alive":
+            from stays_alive import run as stays_alive
+            stays_alive(target, page, stack, args.away_minutes)
+            return
         if args.only == "locked-sync":
             from locked_sync import run as locked_sync
             locked_sync(target, page, stack, args.app, tmp, args.deny_notifications, args.lock_case,
