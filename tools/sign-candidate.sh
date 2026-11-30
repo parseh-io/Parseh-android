@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign and stage the APK for the owner's phone. The private key stays local.
+# Sign and stage the APK for the owner's phone, once it matches the locally checked build. The private key stays local.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 if [[ $# != 3 ]]; then
@@ -28,6 +28,13 @@ commit=$(gh api "repos/$repo/commits/$tag" --jq .sha)
 workflow=$(gh api "repos/$repo/actions/workflows/app.yml" --jq .id)
 gh api "repos/$repo/actions/runs/$run" | jq -e --arg commit "$commit" --arg tag "$tag" --argjson workflow "$workflow" \
   '.head_sha == $commit and .head_branch == $tag and .workflow_id == $workflow' >/dev/null
+# The draft is what you checked: tools/release-check.sh built this commit and passed every check.
+checked="build/release-check/$tag/record.json"
+[[ -f "$checked" ]] && jq -e --arg commit "$commit" --arg sha "$checksum" \
+  '.result == "pass" and .commit == $commit and .unsigned_sha256 == $sha' "$checked" >/dev/null || {
+  echo "Run tools/release-check.sh $tag first. Signing needs its passing record for this draft's unsigned APK ($checksum)." >&2
+  exit 1
+}
 out="build/candidates/$tag"
 mkdir -p "$out/input"
 scratch=$(mktemp -d "$out/.sign-XXXXXXXX")

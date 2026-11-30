@@ -28,6 +28,6 @@ Opening Parseh requests a sync. An ongoing notification names the computer durin
 
 ## Verification
 
-Run the payload tests with `python3 -B -m unittest discover -s tests -v`. The Android acceptance suite runs on disposable emulators with a second installed sender app and a temporary computer installation extracted from the tested APK. The playback check drives the real upstream player in Android System WebView. [Screen-lock checks for build 2](docs/screen-lock.md) · [Validation results by lane](docs/validation.md) · [Bridge and window behaviour](docs/webview.md) · [Acceptance runner](tests/android/acceptance.py) · [Android workflows](.github/workflows/)
+Run the payload tests with `python3 -B -m unittest discover -s tests -v`. The Android acceptance suite runs on disposable emulators with a second installed sender app and a temporary computer installation extracted from the tested APK. The playback check drives the real upstream player in Android System WebView. Before a release, `tools/release-check.sh <tag>` runs everything locally on four fresh emulators. GitHub only builds the tagged APK, and signing requires it to match the checked build. [Release procedure](docs/releasing.md) [Screen-lock checks for build 2](docs/screen-lock.md) · [Validation results by lane](docs/validation.md) · [Bridge and window behaviour](docs/webview.md) · [Acceptance runner](tests/android/acceptance.py) · [Release check](tools/release-check.sh)
 
 The Android shell is licensed under GPL-3.0-or-later. Bundled dependencies carry their respective licenses. [License](LICENSE)

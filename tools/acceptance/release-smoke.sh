@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the production build with a disposable CI certificate on a fresh emulator.
+# Exercise the production build with a throwaway certificate on a fresh emulator.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 serial=${1:-emulator-5554}
@@ -18,7 +18,7 @@ if grep -Fxq application-debuggable <<< "$badging"; then
   exit 1
 fi
 
-directory=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/release-smoke.XXXXXXXX")
+directory=$(mktemp -d "${TMPDIR:-/tmp}/release-smoke.XXXXXXXX")
 installed=false
 cleanup() {
   if [[ $installed == true ]]; then
@@ -27,9 +27,9 @@ cleanup() {
   rm -rf -- "$directory"
 }
 trap cleanup EXIT
-keytool -genkeypair -keystore "$directory/test.p12" -storepass ephemeral-ci \
-  -alias fixture -keyalg RSA -validity 1 -dname 'CN=Temporary CI release smoke test'
-"$sdk_tools/apksigner" sign --ks "$directory/test.p12" --ks-pass pass:ephemeral-ci \
+keytool -genkeypair -keystore "$directory/test.p12" -storepass ephemeral-check \
+  -alias fixture -keyalg RSA -validity 1 -dname 'CN=Temporary release smoke test'
+"$sdk_tools/apksigner" sign --ks "$directory/test.p12" --ks-pass pass:ephemeral-check \
   --out "$directory/test.apk" "$unsigned"
 adb -s "$serial" install --no-incremental "$directory/test.apk"
 installed=true

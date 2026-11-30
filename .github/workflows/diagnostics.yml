@@ -1,8 +1,7 @@
 name: Android diagnostics
 
+# On-demand emulator probes. Host tests and release checks run locally (tools/release-check.sh).
 on:
-  push:
-  pull_request:
   workflow_dispatch:
     inputs:
       parseh_commit:
@@ -24,22 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  payload:
-    name: Host payload tests
-    if: github.event_name != 'workflow_dispatch' || inputs.scope != 'packages-16k'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -B -m unittest discover -s tests -v
-
   emulator:
     name: ${{ matrix.probe }} on ${{ matrix.profile }} (${{ matrix.target }})
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
