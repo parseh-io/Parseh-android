@@ -9,7 +9,8 @@ from acceptance import APP, until
 from bridge_acceptance import find_control, tap, ui_tree
 
 ENGINE = APP + ":engine"
-PAGE = "/m/settings/"
+# The tablet's settings rewrite their own path, so a shelf stands for "the page the person was on".
+PAGE = "/m/books/"
 
 
 def su(target, *command):
@@ -83,7 +84,8 @@ def run(target, page, stack, away_minutes=10):
     assert pid(target, APP) == activity, "the page's process was stopped while Parseh was in recent apps"
     assert kept(target)
     page = come_back(target, stack)
-    assert page.js("[location.pathname, window.__parsehKept]") == [PAGE, "still here"], "the page was reloaded"
+    where = page.js("[location.pathname, window.__parsehKept || null]")
+    assert where == [PAGE, "still here"], "the page was reloaded or moved: " + repr(where)
     assert not splash_shown(target), "the splash was shown although the engine was alive"
 
     # 2. Android kills the page's process in the background: the same page comes back, no splash.
