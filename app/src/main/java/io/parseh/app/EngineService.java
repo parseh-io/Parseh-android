@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.parseh.app;
 
+import android.app.ActivityManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -22,6 +23,10 @@ import java.util.concurrent.CompletableFuture;
 
 public final class EngineService extends Service {
     static final String SHOW_COMPUTERS = "io.parseh.app.SHOW_COMPUTERS";
+    /** Sent by the visible activity: stay alive in a quiet foreground service while the task is in recents. */
+    static final String KEEP = "io.parseh.app.KEEP";
+    /** The ready card's Close action. */
+    static final String CLOSE = "io.parseh.app.CLOSE";
     static final long IDLE_GRACE_MS = 30_000;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CompletableFuture<Bundle> startup = new CompletableFuture<>();
@@ -146,8 +151,26 @@ public final class EngineService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        work.onStarted(startId);
+        String action = intent == null ? null : intent.getAction();
+        if (KEEP.equals(action)) {
+            work.keep();
+        } else if (CLOSE.equals(action)) {
+            work.endKeep();
+            // Closing from the card is the same as swiping Parseh away from recent apps.
+            for (ActivityManager.AppTask task : getSystemService(ActivityManager.class).getAppTasks()) {
+                try { task.finishAndRemoveTask(); } catch (IllegalArgumentException gone) { /* already removed */ }
+            }
+        } else {
+            work.onStarted(startId);
+        }
         return START_NOT_STICKY;
+    }
+
+    @Override public void onTaskRemoved(Intent root) {
+        // Review later's inbox runs in a task of its own; only Parseh's main task holds the session.
+        android.content.ComponentName target = root == null ? null : root.getComponent();
+        if (target == null || MainActivity.class.getName().equals(target.getClassName())) work.endKeep();
+        super.onTaskRemoved(root);
     }
 
     @Override public void onTimeout(int startId, int type) {
