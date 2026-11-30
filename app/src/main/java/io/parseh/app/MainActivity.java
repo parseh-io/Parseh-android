@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -74,8 +75,15 @@ public class MainActivity extends ComponentActivity {
                 cameraGranted = cameraDenied = null;
                 if (action != null) action.run();
             });
+    private java.util.function.Consumer<Boolean> notifyAnswer;
     private final ActivityResultLauncher<String> askNotify = registerForActivityResult(
-            new ActivityResultContracts.RequestPermission(), ignored -> {});
+            new ActivityResultContracts.RequestPermission(), ok -> {
+                java.util.function.Consumer<Boolean> answer = notifyAnswer;
+                notifyAnswer = null;
+                if (answer != null) answer.accept(ok);
+            });
+    private long rendererGoneAt;
+    private String rendererGonePage;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -252,6 +260,14 @@ public class MainActivity extends ComponentActivity {
                 if (bridge != null) bridge.nextDocument();
             }
             @Override public void onPageFinished(WebView view, String url) { deliverInsets(); }
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                // Android killed or lost the page's renderer. Never let it take the app down: rebuild the
+                // WebView and open the same page, whose own draft restores what was on it.
+                android.util.Log.w("Parseh", "The page's renderer is gone (crash: " + detail.didCrash() + ")");
+                if (view == web) rebuildPage();
+                else view.destroy();
+                return true;
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -292,6 +308,26 @@ public class MainActivity extends ComponentActivity {
         ViewCompat.requestApplyInsets(root);
     }
 
+    private void rebuildPage() {
+        String origin = webOrigin;
+        String page = getPreferences(MODE_PRIVATE).getString("page", "/");
+        long now = android.os.SystemClock.elapsedRealtime();
+        // A page that takes its renderer down again at once opens the home page instead of looping.
+        if (page.equals(rendererGonePage) && now - rendererGoneAt < 30_000) page = "/";
+        rendererGonePage = page;
+        rendererGoneAt = now;
+        disposeWebView();
+        try {
+            createWebView(origin);
+        } catch (Exception e) { failed(e); return; }
+        destination = page;
+        if (connected && endpoint != null) {
+            destination = null;
+            didPause = !resumed;
+            web.loadUrl(endpoint.origin + (validPath(page) ? page : "/"));
+        }
+    }
+
     private void leaveFullscreen() {
         if (fullscreen == null) return;
         root.removeView(fullscreen);
@@ -313,7 +349,7 @@ public class MainActivity extends ComponentActivity {
             if (current != web || "true".equals(took)) return;
             if (fullscreen != null) leaveFullscreen();
             else if (current.canGoBack()) current.goBack();
-            else finish();
+            else moveTaskToBack(true);
         });
     }
 
@@ -335,9 +371,33 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private boolean notificationsAllowed() {
+        return Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // One flag for every reason a page gives, so the person is asked once.
     boolean needsJobPermission() {
-        return Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED && !getPreferences(MODE_PRIVATE).getBoolean("askedJobs", false);
+        return !notificationsAllowed() && !getPreferences(MODE_PRIVATE).getBoolean("askedJobs", false);
+    }
+
+    /** parseh:wants-notifications: say the page's sentence, then let Android ask. Answers whether they are allowed. */
+    void wantsNotifications(String why, java.util.function.Consumer<Boolean> answer) {
+        if (notificationsAllowed()) { answer.accept(true); return; }
+        if (!needsJobPermission() || !resumed || notifyAnswer != null) { answer.accept(false); return; }
+        getPreferences(MODE_PRIVATE).edit().putBoolean("askedJobs", true).apply();
+        String sentence = why == null || why.trim().isEmpty()
+                ? "Parseh shows its progress in a notification while it works in the background." : why.trim();
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Allow notifications?")
+                .setMessage(sentence)
+                .setPositiveButton("Continue", (d, w) -> {
+                    notifyAnswer = answer;
+                    askNotify.launch(Manifest.permission.POST_NOTIFICATIONS);
+                })
+                .setNegativeButton("Not now", (d, w) -> answer.accept(false))
+                .setOnCancelListener(d -> answer.accept(false))
+                .show();
     }
 
     boolean jobSent() {
@@ -451,9 +511,20 @@ public class MainActivity extends ComponentActivity {
             deliverInsets();
         }
     }
+    /** While Parseh is on screen, ask the engine to stay alive in a quiet foreground service until the task leaves recents. */
+    private void keepAlive() {
+        try {
+            startForegroundService(new Intent(this, EngineService.class).setAction(EngineService.KEEP));
+        } catch (IllegalStateException | SecurityException refused) {
+            // The binding of this activity still holds the engine while it is open.
+            android.util.Log.w("Parseh", "Android did not let Parseh stay ready in recent apps", refused);
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        keepAlive();
         if (lease != null) lease.setUiVisible(true);
         Background.foreground(true);
         if (web != null) web.onResume();
