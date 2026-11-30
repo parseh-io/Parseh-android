@@ -44,6 +44,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 public class MainActivity extends ComponentActivity {
+    private static final int SEPIA = 0xffece5d4;
     private FrameLayout root;
     private LinearLayout splash;
     private TextView status;
@@ -91,18 +92,17 @@ public class MainActivity extends ComponentActivity {
         splash.setOrientation(LinearLayout.VERTICAL);
         splash.setGravity(Gravity.CENTER);
         splash.setClickable(true);
-        splash.setBackgroundColor(Color.WHITE);
         progress = new ProgressBar(this);
         status = new TextView(this);
         status.setGravity(Gravity.CENTER);
         status.setPadding(32, 24, 32, 24);
-        status.setTextColor(Color.BLACK);
         splash.addView(progress);
         splash.addView(status);
         splash.setVisibility(View.GONE);
         root.addView(splash);
         setContentView(root);
-        systemColor("#ffffff");
+        // A fresh install opens in Parseh's sepia palette. Later starts match the page last shown.
+        paint(getPreferences(MODE_PRIVATE).getInt("pageColor", SEPIA));
         destination = state == null ? intentPath(getIntent()) : null;
         Background.schedule(this);
 
@@ -348,6 +348,10 @@ public class MainActivity extends ComponentActivity {
         return true;
     }
 
+    void pageWork(String record) {
+        if (lease != null) lease.pageWork(record);
+    }
+
     FileDoors files() { return files; }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -366,12 +370,19 @@ public class MainActivity extends ComponentActivity {
     void systemColor(String color) {
         try {
             int rgb = Color.parseColor(color);
-            boolean light = Color.luminance(rgb) >= 0.18;
-            WindowInsetsControllerCompat ctl = WindowCompat.getInsetsController(getWindow(), root);
-            ctl.setAppearanceLightStatusBars(light);
-            ctl.setAppearanceLightNavigationBars(light);
-            root.setBackgroundColor(rgb);
+            paint(rgb);
+            getPreferences(MODE_PRIVATE).edit().putInt("pageColor", rgb).apply();
         } catch (IllegalArgumentException ignored) {}
+    }
+
+    private void paint(int rgb) {
+        boolean light = Color.luminance(rgb) >= 0.18;
+        WindowInsetsControllerCompat ctl = WindowCompat.getInsetsController(getWindow(), root);
+        ctl.setAppearanceLightStatusBars(light);
+        ctl.setAppearanceLightNavigationBars(light);
+        root.setBackgroundColor(rgb);
+        splash.setBackgroundColor(rgb);
+        status.setTextColor(light ? Color.BLACK : Color.WHITE);
     }
 
     void deliverInsets() {

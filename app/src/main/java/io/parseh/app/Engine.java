@@ -65,6 +65,15 @@ public final class Engine {
         return null;
     }
 
+    /** A response other than 2xx, so callers can tell a door that a pinned release lacks. */
+    public static final class Status extends IOException {
+        public final int code;
+        Status(int code) {
+            super("Parseh answered HTTP " + code);
+            this.code = code;
+        }
+    }
+
     public static final class Endpoint {
         public final String origin;
         public final String key;
@@ -98,8 +107,7 @@ public final class Engine {
                         out.write(body.toString().getBytes(StandardCharsets.UTF_8));
                     }
                 }
-                if (http.getResponseCode() / 100 != 2)
-                    throw new IOException("Parseh answered HTTP " + http.getResponseCode());
+                if (http.getResponseCode() / 100 != 2) throw new Status(http.getResponseCode());
                 try (InputStream in = http.getInputStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
                     byte[] bytes = new byte[8192];
                     int count;
@@ -181,6 +189,13 @@ public final class Engine {
             IEngine engine = service;
             try { if (engine != null) engine.finishBackgroundSession(workerId, allowContinuation); }
             catch (android.os.RemoteException gone) { /* no background hold survives */ }
+        }
+
+        /** The visible page's work record with its display line, or null when the page reports idle. */
+        public void pageWork(String record) {
+            IEngine engine = service;
+            try { if (engine != null) engine.pageWork(record); }
+            catch (android.os.RemoteException gone) { /* the engine's own observer still reads /__work */ }
         }
 
         public CompletableFuture<Void> sync() { return sync(null); }

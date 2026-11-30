@@ -121,7 +121,8 @@ class PayloadTests(unittest.TestCase):
             "                   subprocess.check_output(['git', 'show', b'HEAD:' + name]))\n"
         )
         (source / "page.js").write_text("original")
-        git("add", "lib/release.py", "page.js")
+        (source / "VERSION").write_text(VERSION + "\n")
+        git("add", "lib/release.py", "page.js", "VERSION")
         git("-c", "user.name=Test", "-c", "user.email=test@localhost",
             "-c", "commit.gpgsign=false", "commit", "-qm", "original")
         (source / "page.js").write_text("unstaged edit")
@@ -138,6 +139,25 @@ class PayloadTests(unittest.TestCase):
             self.assertEqual(z.read(PREFIX + "page.js"), b"unstaged edit")
             self.assertEqual(z.read(PREFIX + "picture.png"), b"staged\x00bytes")
             self.assertNotIn(PREFIX + "private-data", z.namelist())
+
+    def test_development_checkout_may_run_ahead_of_the_pinned_release(self):
+        source = self.root / "ahead"
+        (source / "lib").mkdir(parents=True)
+        subprocess.check_call(["git", "-C", source, "init", "--quiet"])
+        (source / "VERSION").write_text("a0.7.2\n")
+        (source / "lib" / "release.py").write_text(
+            "import json, pathlib, sys, zipfile\n"
+            "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
+            "out.mkdir()\n"
+            "with zipfile.ZipFile(out / 'parseh-a0.7.2.zip', 'w') as z:\n"
+            "    z.writestr('parseh-a0.7.2/VERSION', 'a0.7.2')\n"
+            "    z.writestr('parseh-a0.7.2/.parseh-release.json', json.dumps({'version': 'a0.7.2'}))\n")
+        subprocess.check_call(["git", "-C", source, "add", "."])
+        subprocess.check_call(["git", "-C", source, "-c", "user.name=Test", "-c", "user.email=test@localhost",
+                               "-c", "commit.gpgsign=false", "commit", "-qm", "ahead"])
+        self.assertEqual(payload.prepare("debug", source, self.output, self.lock), "a0.7.2")
+        with zipfile.ZipFile(self.output) as z:
+            self.assertEqual(z.read("parseh-a0.7.2/VERSION"), b"a0.7.2")
 
 
 if __name__ == "__main__":

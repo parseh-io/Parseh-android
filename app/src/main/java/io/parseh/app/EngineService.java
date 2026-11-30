@@ -40,6 +40,10 @@ public final class EngineService extends Service {
             main.post(() -> work.setVisible(visible));
         }
 
+        @Override public void pageWork(String record) {
+            main.post(() -> work.pageWork(record));
+        }
+
         @Override public void finishBackgroundSession(long workerId, boolean allowContinuation) {
             synchronized (syncLock) {
                 finishedThrough = Math.max(finishedThrough, workerId);

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 import zipfile
 import zipimport
@@ -112,7 +113,8 @@ def launch(home_path, device, name, inbox, key):
 
     threading.Thread(target=serve_thread, daemon=True, name="parseh-http").start()
     origin = f"http://127.0.0.1:{port}"
-    request = Request(origin + "/", headers={"Cookie": "parseh_app_key=" + key})
+    # a0.7.2 answers readiness without reading a shelf. A release without the door builds the hub instead.
+    door = "/__ready"
     http = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -121,10 +123,18 @@ def launch(home_path, device, name, inbox, key):
         # Only disclose the key once *our* server owns this socket.
         listener = serve.studio.SERVER.get("instance")
         if listener and listener.server_address == ("127.0.0.1", port):
-            with http.open(request, timeout=10) as response:
-                if response.status == 200:
-                    replace_bytes(port_file, str(port).encode("ascii"))
-                    return origin
+            request = Request(origin + door, headers={"Cookie": "parseh_app_key=" + key})
+            try:
+                with http.open(request, timeout=10) as response:
+                    ready = response.status == 200 and (door == "/" or json.loads(response.read()).get("ok") is True)
+            except HTTPError as error:
+                if error.code != 404 or door == "/":
+                    raise
+                door = "/"
+                continue
+            if ready:
+                replace_bytes(port_file, str(port).encode("ascii"))
+                return origin
         time.sleep(.08)
     raise TimeoutError("Parseh did not answer on this device within two minutes")
 

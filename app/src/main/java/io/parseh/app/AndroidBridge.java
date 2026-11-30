@@ -102,6 +102,15 @@ final class AndroidBridge {
                 reply.done(new JSONObject().put("shown", Background.notify(activity, args.optString("title"),
                         args.optString("text"), args.optString("link"))));
                 break;
+            case "busy":
+                JSONObject record = args.getJSONObject("record");
+                activity.runOnUiThread(() -> activity.pageWork(record.toString()));
+                reply.done(null);
+                break;
+            case "idle":
+                activity.runOnUiThread(() -> activity.pageWork(null));
+                reply.done(null);
+                break;
             case "jobPermissionNeeded": reply.done(activity.needsJobPermission()); break;
             case "jobSent": reply.done(activity.jobSent()); break;
             case "theme": activity.systemColor(args.getString("color")); reply.done(null); break;

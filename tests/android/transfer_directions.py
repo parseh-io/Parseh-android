@@ -7,21 +7,27 @@ import time
 from urllib.parse import quote
 
 from acceptance import APP, until
-from locked_sync import (MIB, STORE, active_notification, asleep, check_files, foreground_service,
-                         sleep_screen, verify_offsets, wake)
+from locked_sync import (MIB, STORE, active_notification, assert_progress_card, asleep, card, check_files,
+                         foreground_service, sleep_screen, verify_offsets, wake, work_door)
 
 
 SIZE = 16 * MIB
 DELAY = 4.5
 
 
-def locked(target, host, sha, journal, denied, label):
+def locked(target, host, sha, journal, denied, label, expected=None):
     until(f"{label} to exchange a real chunk", lambda: host.chunks({sha}, journal), 120)
     sleep_screen(target)
     start = time.monotonic()
     until(f"dataSync service during {label}", lambda: foreground_service(target), 15)
     if not denied:
         until(f"ongoing {label} notification", lambda: active_notification(target), 15)
+        if expected:
+            title, line = expected
+            until(f"{label} notification with its progress", lambda: re.search(
+                line, card(target, active_notification(target))[1] or ""), 30)
+            print(f"{label} notification:", assert_progress_card(target, active_notification(target), title, line),
+                  flush=True)
     while len(host.chunks({sha}, journal)) < SIZE // MIB:
         assert time.monotonic() - start < 180, f"{label} stalled with screen locked"
         power = target.adb("shell", "dumpsys", "power")
@@ -58,7 +64,9 @@ def fetch_one(target, page, host, peer, denied):
     assert not host.chunks({sha}), "inventory fetched the bytes before the individual fetch"
     jobs = page.api("/m/holds/api/fetch-files", {"unit": owner, "inners": ["media.mp4"]})["jobs"]
     assert len(jobs) == 1 and jobs[0]["sha"] == sha and jobs[0]["state"] in ("waiting", "fetching"), jobs
-    duration = locked(target, host, sha, "chunks.jsonl", denied, "individual fetch")
+    door = work_door(page)
+    duration = locked(target, host, sha, "chunks.jsonl", denied, "individual fetch",
+                      ("Parseh is fetching a file from ", r"^(Receiving|Saving) " + name) if door else None)
     check_files(target, files)
     assert any(f["inner"] == "media.mp4" and f["here"] for f in page.api(path)["files"])
     page.api("/m/holds/api/light", {"kinds": {"video": False}})
@@ -88,14 +96,18 @@ def upload(target, page, host, peer, denied):
     assert not (host.tree / folder).exists()
     page.api("/settings/api/devices/sync-now", {"partner": peer})
     until("computer to accept a real sync.put", lambda: host.chunks({sha}, "uploads.jsonl"), 150)
-    overview = page.api("/settings/api/devices/overview", {})
-    assert overview["status"]["partners"][peer]["state"] == "idle", "expected the released pull/push status gap"
-    duration = locked(target, host, sha, "uploads.jsonl", denied, "device upload")
+    door = work_door(page)
+    if not door:
+        overview = page.api("/settings/api/devices/overview", {})
+        assert overview["status"]["partners"][peer]["state"] == "idle", "expected the released pull/push status gap"
+    duration = locked(target, host, sha, "uploads.jsonl", denied, "device upload",
+                      ("Parseh is syncing with ", r"^Sending " + name) if door else None)
     for rel, expected in files.items():
         with (host.tree / rel).open("rb") as stream:
             assert hashlib.file_digest(stream, "sha256").hexdigest() == expected, rel
     check_files(target, files)
-    print(f"PASS: calls-only sync reported idle during push; computer received {SIZE} verified bytes "
+    observer = "/__work kept the sync busy through its send" if door else "calls-only sync reported idle during push"
+    print(f"PASS: {observer}; computer received {SIZE} verified bytes "
           f"with the engine in the foreground and the screen still locked at {duration:.1f}s", flush=True)
 
 

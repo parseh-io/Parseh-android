@@ -68,6 +68,10 @@ def prepare(variant, checkout, output, lockfile=LOCK):
         checkout = checkout.resolve(strict=True)
         if output.is_relative_to(checkout):
             raise ValueError("The payload destination must be outside the Parseh checkout")
+        # Development may run ahead of the pinned release. The zip must then agree with the checkout itself.
+        version = (checkout / "VERSION").read_text().strip()
+        if not re.fullmatch(r"a\d+\.\d+\.\d+", version):
+            raise ValueError("Invalid Parseh checkout version")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="parseh-stage-", dir=output.parent) as directory:
         temp = Path(directory)
@@ -83,6 +87,7 @@ def prepare(variant, checkout, output, lockfile=LOCK):
             if json.loads(z.read(prefix + ".parseh-release.json"))["version"] != version:
                 raise ValueError("Embedded release manifest disagrees with parseh.lock")
         staged.replace(output)
+    return version
 
 
 if __name__ == "__main__":
@@ -95,9 +100,8 @@ if __name__ == "__main__":
     try:
         if args.checkout and args.resources and args.resources.resolve().is_relative_to(args.checkout.resolve()):
             raise ValueError("Generated resources must be outside the Parseh checkout")
-        prepare(args.variant, args.checkout, args.output)
+        version = prepare(args.variant, args.checkout, args.output)
         if args.resources:
-            version = json.loads(LOCK.read_text())["version"]
             with zipfile.ZipFile(args.output) as z:
                 for asset, dest in [("parseh-192.png", "mipmap-nodpi/parseh.png"),
                                     ("parseh-maskable-512.png", "drawable-nodpi/parseh_maskable.png")]:

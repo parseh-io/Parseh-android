@@ -105,6 +105,30 @@ def active_notification(target):
     return next((key for key in keys if key.split("|")[1:3] == [APP, FGS_ID]), None)
 
 
+def work_door(page):
+    """Parseh a0.7.2 and later report work at /__work. Older pinned releases use the shell's own observer."""
+    return page.js("fetch('/__work').then(r => r.ok)")
+
+
+def card(target, key):
+    """The ongoing notification's title, text and progress (permille), as Android holds it."""
+    dump = target.adb("shell", "cmd", "notification", "get", shlex.quote(key))
+    def extra(name):
+        found = re.search(r"android\." + name + r"=(?:String )?\((.*)\)\s*$", dump, re.MULTILINE)
+        return found[1] if found else None
+    progress = re.search(r"android\.progress=(?:Integer )?\(?(\d+)", dump)
+    return extra("title"), extra("text"), int(progress[1]) if progress else None, dump
+
+
+def assert_progress_card(target, key, title, line):
+    """The a0.7.2 notification names the partner, the direction, the shelf title and the byte count."""
+    shown_title, text, permille, dump = card(target, key)
+    assert shown_title and title in shown_title, dump[:3000]
+    assert text and re.search(line, text) and " of " in text and "MiB" in text, dump[:3000]
+    assert permille is not None, dump[:3000]
+    return shown_title, text
+
+
 def sleep_screen(target):
     target.adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
     until("display to fall asleep", lambda: asleep(target))
@@ -227,6 +251,13 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
         notification = target.adb("shell", "cmd", "notification", "get", shlex.quote(key))
         name = api("/settings/api/devices/state", {})["this"]["name"]
         assert "Parseh is syncing with " + name in notification, notification[:3000]
+        if work_door(page):
+            def receiving():
+                text = card(target, active_notification(target) or key)[1] or ""
+                return text.startswith("Receiving lock-") and "MiB" in text
+            until("notification with the shelf title and bytes received", receiving, 30)
+            print("Notification:", assert_progress_card(target, active_notification(target) or key,
+                                                        "Parseh is syncing with " + name, r"^Receiving lock-"), flush=True)
     last_report = locked
     while len(host.chunks(digests)) < 48:
         elapsed = time.monotonic() - locked
@@ -256,6 +287,27 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
     print(f"PASS: {len(manifest)} files including 6 narrations and 6 films agree byte for byte; both shelves "
           f"populated after {rows[-1][0]-locked:.1f}s of locked transfer, notification cleared and editor retained",
           flush=True)
+    return peer
+
+
+def visible_sync(target, page, stack, host, port, api):
+    """With the app on screen, the page's own busy() line reaches the ongoing notification (a0.7.2)."""
+    files, sha = host.seed("film", "visible-film", 8 * MIB, 1.5)
+    peer = pair_partner(target, page, stack, port, api)
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    until("first media chunk of the visible sync", lambda: host.chunks({sha}), 120)
+    key = until("ongoing notification while the app is on screen", lambda: active_notification(target), 20)
+    said = []
+    def page_line():
+        title, text, permille, _ = card(target, active_notification(target) or key)
+        said[:] = [title, text, permille]
+        return text and text.startswith("The first sync brings everything this device keeps")
+    until("the page's own line in the notification", page_line, 60)
+    print("Notification with the page's line:", said, flush=True)
+    until("visible sync to finish and release its notification",
+          lambda: not foreground_service(target) and not active_notification(target), 150)
+    check_files(target, files)
+    print("PASS: the page's busy() line showed in the ongoing notification; idle released the service", flush=True)
     return peer
 
 
@@ -426,7 +478,8 @@ def worker(target, page, host, denied, force_timeout):
                 else:
                     assert card, f"missing hourly progress notification, foreground={promoted}"
                     card_dump = target.adb("shell", "cmd", "notification", "get", shlex.quote(card))
-                    assert "Parseh is syncing with " in card_dump and "parseh-sync-active" in card_dump
+                    assert ("Parseh is syncing with " in card_dump or "Parseh is fetching a file from " in card_dump) \
+                        and "parseh-sync-active" in card_dump
                     flags = re.search(r"^\s*flags=(.+)$", card_dump, re.MULTILINE)
                     assert flags and "ONGOING_EVENT" in flags[1] and "ONLY_ALERT_ONCE" in flags[1]
                     assert ("FOREGROUND_SERVICE" in flags[1]) == promoted, flags[1]
@@ -481,7 +534,9 @@ def run(target, page, stack, apk, root, denied, cases=None, force_timeout=False)
             "field.value += window.lockToken; field.dispatchEvent(new Event('input',{bubbles:true})); true")
     draft = page.js("encodeURIComponent('editor:' + location.pathname.replace(/\\/edit$/, ''))")
     until("marker written to Parseh's draft store", lambda: token in json.dumps(page.api("/__drafts/" + draft)))
-    if "first" in cases:
+    if "visible" in cases:
+        peer = visible_sync(target, page, stack, host, port, api)
+    elif "first" in cases:
         # Disconnect simulated power for the first-sync lock, retaining ADB as
         # the observer. Restore ordinary charging for JobScheduler's hourly test.
         target.adb("shell", "dumpsys", "battery", "unplug")

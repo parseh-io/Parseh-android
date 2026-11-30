@@ -64,9 +64,17 @@
         notify: (title, text, link) => call('notify', {title, text, link}),
         scanCode: () => call('scanCode'), freeSpace: () => call('freeSpace'),
         network: () => call('network'), backgroundSync: () => call('backgroundSync'),
-        setBackgroundSync: choice => call('setBackgroundSync', {choice})
+        setBackgroundSync: choice => call('setBackgroundSync', {choice}),
+        // Optional signals (a0.7.2): the page's own words for the ongoing notification.
+        busy: record => call('busy', {record: JSON.parse(JSON.stringify(record || {}))}),
+        idle: () => call('idle')
     });
 
+    // a0.7.2 announces each successful submission. Ask for notifications on the first one.
+    window.addEventListener('parseh:job-sent', event => {
+        if (!checkJobs || !event.detail || !event.detail.id) return;
+        call('jobSent').then(asked => { if (asked) checkJobs = false; }).catch(() => {});
+    });
     let inspectingJobs = false;
     async function inspectJobs() {
         if (!checkJobs || inspectingJobs || document.hidden) return;
@@ -109,7 +117,9 @@
         new MutationObserver(updateTheme).observe(document.head, {subtree: true, attributes: true, childList: true});
         matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateTheme);
         updateTheme();
-        if (checkJobs) call('jobPermissionNeeded').then(needed => {
+        // A pinned release older than a0.7.2 sends no event: its bridge has no busy(). Watch its job list.
+        const announces = window.ParsehBridge && typeof window.ParsehBridge.busy === 'function';
+        if (checkJobs && !announces) call('jobPermissionNeeded').then(needed => {
             if (!needed) return;
             inspectJobs();
             const poll = setInterval(() => {

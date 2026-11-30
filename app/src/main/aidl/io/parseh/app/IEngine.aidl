@@ -6,4 +6,5 @@ interface IEngine {
     oneway void setUiVisible(boolean visible);
     void syncNow(String backgroundChoice, long workerId);
     void finishBackgroundSession(long workerId, boolean allowContinuation);
+    oneway void pageWork(String record);
 }
