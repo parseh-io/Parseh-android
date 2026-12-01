@@ -38,7 +38,11 @@ import java.util.concurrent.Executors;
 
 final class AndroidBridge {
     private final MainActivity activity;
+    // Short ordered steps: a file the page hands over in parts (save, share).
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // Long copies (a backup, an export of gigabytes) have their own thread, so a share or a save the page
+    // starts meanwhile never waits for them.
+    private final ExecutorService streams = Executors.newSingleThreadExecutor();
     private final Map<String, Transfer> transfers = new HashMap<>(); // used on io only
     private volatile boolean closed;
     private int document;
@@ -293,7 +297,7 @@ final class AndroidBridge {
     }
 
     private void writeBlob(File file, Uri uri, String name, Reply reply) {
-        io.execute(() -> {
+        streams.execute(() -> {
             try {
                 if (uri == null) reply.done(new JSONObject().put("saved", false));
                 else try (InputStream input = new FileInputStream(file)) {
@@ -313,7 +317,7 @@ final class AndroidBridge {
         String path = url.substring(endpoint.origin.length());
         if (!MainActivity.validPath(path)) { reply.error(new IOException("Invalid export path")); return; }
         Engine.Lease lease = Engine.connect(activity);
-        io.execute(() -> {
+        streams.execute(() -> {
             try {
                 HttpURLConnection http = source(url, endpoint.key);
                 Runnable release = () -> { http.disconnect(); lease.close(); };
@@ -327,7 +331,7 @@ final class AndroidBridge {
                         if (uri == null) {
                             release.run();
                             try { reply.done(new JSONObject().put("saved", false)); } catch (Exception e) { reply.error(e); }
-                        } else io.execute(() -> {
+                        } else streams.execute(() -> {
                             try (InputStream input = http.getInputStream()) {
                                 copy(input, http.getContentLengthLong(), uri, proposed, reply);
                             } catch (Exception e) { reply.error(e); }
@@ -354,7 +358,7 @@ final class AndroidBridge {
         if (uri == null) return;
         Engine.Endpoint endpoint = activity.endpoint;
         Engine.Lease lease = Engine.connect(activity);
-        io.execute(() -> {
+        streams.execute(() -> {
             HttpURLConnection http = null;
             try {
                 http = source(endpoint.origin + sourceId, endpoint.key);
@@ -378,5 +382,6 @@ final class AndroidBridge {
         closed = true;
         nextDocument();
         io.shutdown();
+        streams.shutdown();
     }
 }
