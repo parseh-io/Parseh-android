@@ -347,19 +347,53 @@ public class MainActivity extends ComponentActivity {
         cb.onCustomViewHidden();
     }
 
+    /** The page's own back first; else the page above it. Never the browser's previous page, and never a wait. */
     private void back() {
         Timing.mark("back");
         if (web == null || !connected) { finish(); return; }
-        if (backInFlight) return;
-        backInFlight = true;
+        if (fullscreen != null) { leaveFullscreen(); return; }
         WebView current = web;
+        // A second press while the page has not answered goes up at once.
+        if (backInFlight) { backInFlight = false; handler.removeCallbacks(backDeadline); up(current); return; }
+        backInFlight = true;
+        backDeadline = () -> { if (backInFlight && current == web) { backInFlight = false; up(current); } };
+        handler.postDelayed(backDeadline, BACK_ANSWER_MS);
         current.evaluateJavascript("!!(window.ParsehPage && ParsehPage.onBack())", took -> {
+            if (!backInFlight || current != web) return;
             backInFlight = false;
-            if (current != web || "true".equals(took)) return;
-            if (fullscreen != null) leaveFullscreen();
-            else if (current.canGoBack()) current.goBack();
-            else moveTaskToBack(true);
+            handler.removeCallbacks(backDeadline);
+            if (!"true".equals(took)) up(current);
         });
+    }
+
+    // A busy page answers ParsehPage.onBack() late; the person's back does not wait for it.
+    static final int BACK_ANSWER_MS = 400;
+    private Runnable backDeadline = () -> {};
+    // The shelves the hub opens. Back there leaves Parseh as it is, like the hub itself.
+    private static final java.util.List<String> TOP = java.util.Arrays.asList(
+            "/", "/m/books/", "/m/videos/", "/m/docs/", "/m/decks/", "/studio/", "/exercises/", "/later/");
+
+    /** The page above PATH: its nearest shelf or section, or null on the hub and the top-level shelves. */
+    static String parentOf(String path) {
+        if (path == null || path.isEmpty() || path.equals("/index.html")) return null;
+        if (!path.endsWith("/")) path = path.substring(0, path.lastIndexOf('/') + 1);
+        else if (TOP.contains(path)) return null;
+        else path = path.substring(0, path.lastIndexOf('/', path.length() - 2) + 1);
+        while (path.length() > 1) {
+            if (TOP.contains(path) || path.equals("/m/settings/")) return path;
+            // A book's or a video's pages sit under the computer's shelf paths; the app's shelf stands above them.
+            if (path.equals("/books/")) return "/m/books/";
+            if (path.equals("/youtube/")) return "/m/videos/";
+            path = path.substring(0, path.lastIndexOf('/', path.length() - 2) + 1);
+        }
+        return "/";
+    }
+
+    private void up(WebView current) {
+        String url = current.getUrl();
+        String parent = parentOf(url == null ? null : Uri.parse(url).getPath());
+        if (parent == null) moveTaskToBack(true);
+        else current.loadUrl(endpoint.origin + parent);
     }
 
     private void answerMic(boolean granted) {
