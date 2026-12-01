@@ -25,6 +25,10 @@ fi
 "${suite[@]}" --only stays-alive || result=1
 # Cold starts, and every tap, back and home within 1 s (2 s while a sync runs): tests/android/responsive.py.
 "${suite[@]}" --only responsive || result=1
+# A chatbot's answer shared from another app lands on the page that waits for it: tests/android/answers.py.
+"${suite[@]}" --only answers || result=1
+# A sync, a sent job and work on the device at once, each on a card with its bar: tests/android/work_cards.py.
+"${suite[@]}" --only work-cards || result=1
 if [[ "${DENY_NOTIFICATIONS:-false}" == true ]]; then
     "${suite[@]}" --only export-recovery || result=1
 fi

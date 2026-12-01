@@ -31,6 +31,9 @@ final class EngineWork {
     private static final long POLL_MS = 3_000;
     private static final long REDRAW_MS = 1_000;
     private static final int NOTIFICATION = 2;
+    // Every further record of /__work has a card of its own, tagged by the record, with this id.
+    private static final int MORE = 4;
+    private static final long MORE_EXPIRES_MS = 90_000;
     private static final String CHANNEL = "parseh-sync-active";
     private static final String READY_CHANNEL = "parseh-ready";
     private final EngineService service;
@@ -41,6 +44,10 @@ final class EngineWork {
     private final Runnable releaseStarted = this::stopStarted;
     private final Runnable retryVisible = this::retryVisiblePromotion;
     private final Runnable redraw = this::redraw;
+    private final Runnable redrawMore = this::drawMore;
+    private final java.util.Map<String, String> shownMore = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> shownMoreAt = new java.util.HashMap<>();
+    private long moreAt;
     private Engine.Endpoint endpoint;
     private boolean requesting, foreground, started, denied, closed;
     private volatile boolean visible, workerAttached;
@@ -189,14 +196,19 @@ final class EngineWork {
     private static final class Work {
         final String title;
         final boolean transferring;
-        String text = "Your computers", more = null;
+        String text = "Your computers", more = null, key = "";
         long done, total;
+        // No count is known: an indeterminate bar, with the stage in the text.
+        boolean indeterminate;
+        // Work on this device, not with a computer: its card returns to Parseh as it was.
+        boolean here;
+        java.util.List<Work> others = java.util.Collections.emptyList();
         Work(String title, boolean transferring) {
             this.title = title;
             this.transferring = transferring;
         }
         String card() {
-            return title + "\n" + text + "\n" + more + "\n" + done + "/" + total;
+            return title + "\n" + text + "\n" + more + "\n" + done + "/" + total + "\n" + indeterminate + here;
         }
     }
 
@@ -222,55 +234,103 @@ final class EngineWork {
                 && direction(a).equals(direction(b)) && a.optString("file").equals(b.optString("file"));
     }
 
-    /** The notification for one snapshot of /__work. Sync and file transfers come before a computer's job. */
+    /** Which record leads the card: sync and file transfers, then jobs sent and followed, then work here. */
+    private static int order(JSONObject record) {
+        String what = record.optString("what"), phase = record.optString("phase");
+        if (!what.equals("job")) return 0;
+        if (phase.equals("sending")) return 1;
+        return phase.equals("here") ? 3 : 2;
+    }
+
+    private static String recordKey(JSONObject r) {
+        String id = r.optString("id");
+        if (!id.isEmpty()) return r.optString("what") + ":" + r.optString("phase") + ":" + id;
+        return r.optString("what") + ":" + r.optString("phase") + ":" + r.optString("partner") + ":"
+                + direction(r) + ":" + r.optString("file") + ":" + r.optString("kind") + ":" + r.optString("title");
+    }
+
+    /** The notification for one snapshot of /__work: its first record on the card, each other on a card of its own. */
     private Work fromSnapshot(JSONObject state) {
         JSONArray work = state == null ? null : state.optJSONArray("work");
         if (work == null || work.length() == 0 || !state.optBoolean("busy")) return null;
-        JSONObject shown = null;
-        for (int i = 0; i < work.length() && shown == null; i++) {
+        java.util.List<JSONObject> records = new java.util.ArrayList<>();
+        for (int i = 0; i < work.length(); i++) {
             JSONObject record = work.optJSONObject(i);
-            if (record != null && !"job".equals(record.optString("phase"))) shown = record;
+            if (record != null) records.add(record);
         }
-        if (shown == null) shown = work.optJSONObject(0);
-        if (shown == null) return null;
-        String partner = partnerName(shown);
-        String what = shown.optString("what");
-        String phase = shown.optString("phase");
-        boolean receiving = direction(shown).equals("receiving");
-        Work result;
-        if (what.equals("fetch")) {
-            result = new Work("Parseh is fetching a file from " + partner, true);
-        } else if (what.equals("job")) {
-            result = "sending".equals(phase) ? new Work("Sending work to " + partner, true)
-                    : new Work("Following work on " + partner, false);
-        } else {
-            result = new Work("Parseh is syncing with " + partner, true);
-        }
-        StringBuilder line = new StringBuilder();
-        if (what.equals("sync")) line.append(receiving ? "Receiving" : "Sending");
-        else if (what.equals("fetch")) line.append("saving".equals(phase) ? "Saving" : "Receiving");
-        else line.append("sending".equals(phase) ? "Sending" : "Working on");
-        String title = shown.optString("title").trim();
-        if (!title.isEmpty()) line.append(' ').append(title);
-        long done = shown.optLong("done"), total = shown.optLong("total");
-        long bytesDone = shown.optLong("bytes_done"), bytesTotal = shown.optLong("bytes_total");
-        if (total > 0) line.append(" · ").append(done).append(" of ").append(total);
-        if (bytesTotal > 0) line.append(" · ").append(size(bytesDone)).append(" of ").append(size(bytesTotal));
-        result.text = line.toString();
+        if (records.isEmpty()) return null;
+        // A stable sort: records of one rank keep Parseh's order.
+        records.sort((a, b) -> Integer.compare(order(a), order(b)));
+        Work result = describe(records.get(0));
         // The visible page words its own record, for example the first sync of a fresh device.
-        if (visible && pageRecord != null && sameOperation(pageRecord, shown)) {
+        if (visible && pageRecord != null && sameOperation(pageRecord, records.get(0))) {
             String said = pageRecord.optString("line").trim();
             if (!said.isEmpty()) result.text = said;
         }
+        if (records.size() > 1) {
+            result.more = (records.size() - 1) + " more under way";
+            result.others = new java.util.ArrayList<>();
+            java.util.Set<String> keys = new java.util.HashSet<>();
+            for (JSONObject record : records.subList(1, records.size())) {
+                Work other = describe(record);
+                if (keys.add(other.key)) result.others.add(other);
+            }
+        }
+        return result;
+    }
+
+    /** One record of /__work in words, with its bar: counted when a total is known, indeterminate otherwise. */
+    static Work describe(JSONObject shown) {
+        String partner = partnerName(shown);
+        String what = shown.optString("what");
+        String phase = shown.optString("phase");
+        String title = shown.optString("title").trim();
+        String stage = shown.optString("stage").trim();
+        boolean receiving = direction(shown).equals("receiving");
+        Work result;
+        StringBuilder line = new StringBuilder();
+        if (what.equals("fetch")) {
+            result = new Work("Parseh is fetching a file from " + partner, true);
+            line.append("saving".equals(phase) ? "Saving" : "Receiving");
+            if (!title.isEmpty()) line.append(' ').append(title);
+        } else if (what.equals("job") && phase.equals("here")) {
+            // Work on this device: Parseh's title is a whole sentence ("Rebuilding the reader of …").
+            result = new Work(title.isEmpty() ? "Parseh is working on this device" : title, true);
+            result.here = true;
+            line.append(stage);
+        } else if (what.equals("job")) {
+            boolean sending = "sending".equals(phase);
+            result = sending ? new Work("Sending work to " + partner, true)
+                    : new Work("Following work on " + partner, false);
+            line.append(sending ? "Sending" : "Working on");
+            if (!title.isEmpty()) line.append(' ').append(title);
+            if (!sending && !stage.isEmpty()) line.append(" · ").append(stage);
+        } else {
+            result = new Work("Parseh is syncing with " + partner, true);
+            line.append(receiving ? "Receiving" : "Sending");
+            if (!title.isEmpty()) line.append(' ').append(title);
+        }
+        long done = shown.optLong("done"), total = shown.optLong("total");
+        long bytesDone = shown.optLong("bytes_done"), bytesTotal = shown.optLong("bytes_total");
+        if (total > 0) sep(line).append(done).append(" of ").append(total);
+        if (bytesTotal > 0) sep(line).append(size(bytesDone)).append(" of ").append(size(bytesTotal));
+        if (line.length() == 0) line.append("Under way");
+        result.text = line.toString();
         if (bytesTotal > 0) {
             result.done = Math.min(bytesDone, bytesTotal);
             result.total = bytesTotal;
         } else if (total > 0) {
             result.done = Math.min(done, total);
             result.total = total;
+        } else {
+            result.indeterminate = true;
         }
-        if (work.length() > 1) result.more = (work.length() - 1) + " more under way";
+        result.key = recordKey(shown);
         return result;
+    }
+
+    private static StringBuilder sep(StringBuilder line) {
+        return line.length() == 0 ? line : line.append(" · ");
     }
 
     private void observed(Work result, boolean valid) {
@@ -367,14 +427,68 @@ final class EngineWork {
                 return;
             }
         }
+        drawMore();
         // A foreground service raises process priority but does not itself keep a sleeping CPU running.
         // Renew only for local transfer work. A missed poll cannot leak a wake lock.
-        if (shown.transferring) transferLock.acquire(60_000);
+        if (shown.transferring || anyTransferring()) transferLock.acquire(60_000);
         else releaseCpu();
     }
 
     private void redraw() {
         if (active != null && foreground) refresh();
+    }
+
+    private boolean anyTransferring() {
+        if (active == null) return false;
+        for (Work other : active.others) if (other.transferring) return true;
+        return false;
+    }
+
+    /** Each further record of /__work on a card of its own, while the first one's card is shown. */
+    private void drawMore() {
+        main.removeCallbacks(redrawMore);
+        java.util.List<Work> others = active != null && (foreground || fallbackTitle != null)
+                ? active.others : java.util.Collections.emptyList();
+        NotificationManager manager = service.getSystemService(NotificationManager.class);
+        java.util.Set<String> keep = new java.util.HashSet<>();
+        for (Work other : others) keep.add(other.key);
+        for (String gone : new java.util.ArrayList<>(shownMore.keySet())) {
+            if (keep.contains(gone)) continue;
+            manager.cancel(gone, MORE);
+            shownMore.remove(gone);
+            shownMoreAt.remove(gone);
+        }
+        if (others.isEmpty()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - moreAt < REDRAW_MS) {
+            // Android drops rapid updates. Show the newest progress once a second.
+            main.postDelayed(redrawMore, REDRAW_MS - (now - moreAt));
+            return;
+        }
+        boolean drew = false;
+        for (Work other : others) {
+            Long at = shownMoreAt.get(other.key);
+            // Unchanged cards are posted again before they expire: a card outlives no process that died.
+            if (other.card().equals(shownMore.get(other.key)) && at != null && now - at < MORE_EXPIRES_MS / 2) continue;
+            try {
+                manager.notify(other.key, MORE, notification(other, MORE_EXPIRES_MS));
+                shownMore.put(other.key, other.card());
+                shownMoreAt.put(other.key, now);
+                drew = true;
+            } catch (SecurityException revoked) {
+                return;
+            }
+        }
+        if (drew) moreAt = now;
+        main.postDelayed(redrawMore, MORE_EXPIRES_MS / 2);
+    }
+
+    private void clearMore() {
+        main.removeCallbacks(redrawMore);
+        NotificationManager manager = service.getSystemService(NotificationManager.class);
+        for (String key : shownMore.keySet()) manager.cancel(key, MORE);
+        shownMore.clear();
+        shownMoreAt.clear();
     }
 
     private void promotionDenied(RuntimeException error) {
@@ -417,6 +531,7 @@ final class EngineWork {
             manager.notify(NOTIFICATION, notification(active, 30_000));
             fallbackTitle = active.card();
             refreshFallbackAt = now + 15_000;
+            drawMore();
         } catch (SecurityException revoked) {
             clearBoundNotification();
         }
@@ -431,12 +546,16 @@ final class EngineWork {
     private Notification notification(Work work, long expiresAfter) {
         if (work == READY) return readyNotification();
         NotificationManager manager = service.getSystemService(NotificationManager.class);
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "Sync in progress", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Work in progress", NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("Sync, files from your computers, jobs they run for this device, and long work here.");
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
-        Intent open = new Intent(service, MainActivity.class).setAction(EngineService.SHOW_COMPUTERS)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent tap = PendingIntent.getActivity(service, NOTIFICATION, open,
+        Intent open = work.here
+                ? new Intent(service, MainActivity.class).setAction(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                : new Intent(service, MainActivity.class).setAction(EngineService.SHOW_COMPUTERS)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(service, work.here ? NOTIFICATION + 3 : NOTIFICATION, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder card = new Notification.Builder(service, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle(work.title)
@@ -444,6 +563,7 @@ final class EngineWork {
                 .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true).setTimeoutAfter(expiresAfter);
         if (work.more != null) card.setSubText(work.more);
         if (work.total > 0) card.setProgress(1000, (int) (work.done * 1000 / work.total), false);
+        else if (work.indeterminate) card.setProgress(0, 0, true);
         if (Build.VERSION.SDK_INT >= 31) card.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return card.build();
     }
@@ -530,6 +650,7 @@ final class EngineWork {
 
     private void endProtection(boolean finished) {
         active = null;
+        clearMore();
         clearBoundNotification();
         if (finished && visible) resetPromotion();
         if (kept && !closed) {
