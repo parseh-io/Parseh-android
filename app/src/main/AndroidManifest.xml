@@ -42,6 +42,20 @@
                 <data android:mimeType="application/vnd.parseh.later+json"/>
             </intent-filter>
         </activity>
+        <!-- A chatbot's answer shared to Parseh: Parseh's door /__answers/incoming takes text, Markdown and JSON. -->
+        <activity android:name=".AnswerActivity" android:exported="true" android:excludeFromRecents="true"
+            android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/markdown"/>
+                <data android:mimeType="text/x-markdown"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="text/json"/>
+            </intent-filter>
+        </activity>
         <service android:name=".EngineService" android:exported="false" android:process=":engine"
             android:foregroundServiceType="dataSync|specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

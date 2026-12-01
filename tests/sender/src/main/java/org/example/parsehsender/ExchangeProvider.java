@@ -14,10 +14,26 @@ import java.io.FileNotFoundException;
 public final class ExchangeProvider extends ContentProvider {
     static final String MIME = "application/vnd.parseh.later+json";
     @Override public boolean onCreate() { return true; }
-    @Override public String getType(Uri uri) { return MIME; }
+    @Override public String getType(Uri uri) {
+        if (!answer(uri)) return MIME;
+        String name = uri.getLastPathSegment();
+        if (name.endsWith(".json")) return "application/json";
+        if (name.endsWith(".md")) return "text/markdown";
+        if (name.endsWith(".txt")) return "text/plain";
+        return "application/octet-stream";
+    }
+
+    // A chatbot's answer the test placed in cache/answers/ (content://…/answers/<name>).
+    static boolean answer(Uri uri) {
+        return uri.getPathSegments().size() == 2 && "answers".equals(uri.getPathSegments().get(0));
+    }
 
     private File file(Uri uri) {
         String name = uri.getLastPathSegment();
+        if (answer(uri)) {
+            if (name == null || !name.matches("[A-Za-z0-9._ -]{1,80}")) throw new IllegalArgumentException("Unknown answer");
+            return new File(new File(getContext().getCacheDir(), "answers"), name);
+        }
         if (name == null || !name.matches("[0-9a-f-]{36}\\.parseh-later\\.json")) {
             throw new IllegalArgumentException("Unknown fixture");
         }

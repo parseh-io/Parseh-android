@@ -108,13 +108,44 @@ public final class Engine {
                     }
                 }
                 if (http.getResponseCode() / 100 != 2) throw new Status(http.getResponseCode());
-                try (InputStream in = http.getInputStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
-                    byte[] bytes = new byte[8192];
-                    int count;
-                    while ((count = in.read(bytes)) != -1) buffer.write(bytes, 0, count);
-                    return new JSONObject(buffer.toString("UTF-8"));
+                try (InputStream in = http.getInputStream()) {
+                    return new JSONObject(text(in));
                 }
             } finally { http.disconnect(); }
+        }
+
+        /** POST raw bytes. Answers {"status": code, "body": the answer's text} whatever the status. */
+        JSONObject post(String path, String type, byte[] body, int timeout) throws Exception {
+            URI base = URI.create(origin);
+            URI url = base.resolve(path);
+            if (!path.startsWith("/") || !base.getRawAuthority().equals(url.getRawAuthority()))
+                throw new IllegalArgumentException("Expected a path on this Parseh");
+            HttpURLConnection http = (HttpURLConnection)url.toURL().openConnection(Proxy.NO_PROXY);
+            try {
+                http.setConnectTimeout(Math.min(5000, timeout));
+                http.setReadTimeout(timeout);
+                http.setInstanceFollowRedirects(false);
+                http.setRequestProperty("Cookie", "parseh_app_key=" + key);
+                http.setRequestMethod("POST");
+                http.setDoOutput(true);
+                http.setFixedLengthStreamingMode(body.length);
+                http.setRequestProperty("Content-Type", type);
+                try (OutputStream out = http.getOutputStream()) { out.write(body); }
+                int code = http.getResponseCode();
+                InputStream in = code / 100 == 2 ? http.getInputStream() : http.getErrorStream();
+                String answer = "";
+                if (in != null) try (InputStream stream = in) { answer = text(stream); }
+                return new JSONObject().put("status", code).put("body", answer);
+            } finally { http.disconnect(); }
+        }
+
+        private static String text(InputStream in) throws IOException {
+            try (ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+                byte[] bytes = new byte[8192];
+                int count;
+                while ((count = in.read(bytes)) != -1) buffer.write(bytes, 0, count);
+                return buffer.toString("UTF-8");
+            }
         }
     }
 
