@@ -74,9 +74,23 @@ def install(archive, home):
         replace_bytes(installed, manifest_bytes)
 
 
+MEASURE = None
+
+
+def measure(home_path):
+    """Debug builds only (EngineService decides): time the start and every request (android_measure.py)."""
+    global MEASURE
+    import android_measure
+    if android_measure.on(home_path):
+        android_measure.start(home_path, Path(home_path) / "parseh")
+        MEASURE = android_measure
+
+
 def launch(home_path, device, name, inbox, key):
     home = Path(home_path)
     tree = home / "parseh"
+    if MEASURE:
+        MEASURE.mark("import-serve")
     # Keep Web Storage on its original origin across cold starts when the port is still available.
     port_file = home / "port"
     try:
@@ -97,6 +111,9 @@ def launch(home_path, device, name, inbox, key):
     sys.argv = [str(tree / "serve.py")]
     import serve
     import syncid
+    if MEASURE:
+        MEASURE.mark("imported-serve")
+        MEASURE.instrument(serve, tree)
     # The launcher declares these capabilities before the first pairing or inventory scan.
     # The person's per-kind and per-unit holding choices remain in Parseh's own settings.
     flags = syncid.device()
@@ -115,17 +132,23 @@ def launch(home_path, device, name, inbox, key):
     # Parseh answers readiness without reading a shelf.
     http = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 120
+    heard = False
     while time.monotonic() < deadline:
         if not died.empty():
             raise RuntimeError(died.get())
         # Only disclose the key once *our* server owns this socket.
         listener = serve.studio.SERVER.get("instance")
         if listener and listener.server_address == ("127.0.0.1", port):
+            if MEASURE and not heard:
+                heard = True
+                MEASURE.mark("listening")
             request = Request(origin + "/__ready", headers={"Cookie": "parseh_app_key=" + key})
             with http.open(request, timeout=10) as response:
                 ready = response.status == 200 and json.loads(response.read()).get("ok") is True
             if ready:
                 replace_bytes(port_file, str(port).encode("ascii"))
+                if MEASURE:
+                    MEASURE.ready()
                 return origin
         time.sleep(.08)
     raise TimeoutError("Parseh did not answer on this device within two minutes")

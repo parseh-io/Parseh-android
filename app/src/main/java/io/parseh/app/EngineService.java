@@ -96,16 +96,22 @@ public final class EngineService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        Timing.processStarted("engine");
+        Timing.mark("service-create");
         work = new EngineWork(this, main);
     }
 
     private void start(String identity) {
         Bundle result = new Bundle();
         try {
+            Timing.mark("python-start");
             if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
             engine = Python.getInstance().getModule("android_engine");
             File home = getNoBackupFilesDir();
+            Timing.mark("python-started");
+            if (BuildConfig.DEBUG) engine.callAttr("measure", home.getPath());
             Python.getInstance().getModule("android_models").callAttr("setup", getApplicationInfo().sourceDir, home.getPath());
+            Timing.mark("models-ready");
             long updated = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
             var stamp = getSharedPreferences("engine-install", Context.MODE_PRIVATE);
             if (updated != stamp.getLong("updated", -1) || !new File(home, "parseh/.parseh-release.json").isFile()) {
@@ -117,7 +123,9 @@ public final class EngineService extends Service {
                         int count;
                         while ((count = input.read(bytes)) != -1) output.write(bytes, 0, count);
                     }
+                    Timing.mark("install");
                     engine.callAttr("prepare", archive.getPath(), home.getPath());
+                    Timing.mark("installed");
                     if (!stamp.edit().putLong("updated", updated).commit())
                         throw new IllegalStateException("Could not save the installation state");
                 } finally {

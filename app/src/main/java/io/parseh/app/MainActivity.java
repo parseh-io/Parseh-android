@@ -87,6 +87,8 @@ public class MainActivity extends ComponentActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Timing.processStarted("activity");
+        Timing.mark("activity-create");
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -174,6 +176,7 @@ public class MainActivity extends ComponentActivity {
         }));
         starting.ready.whenComplete((server, error) -> runOnUiThread(() -> {
             if (attempt != connectionAttempt) return;
+            Timing.mark("endpoint-in-activity");
             if (error != null) { failed(error); return; }
             try {
                 // A cold engine can reclaim its old port. Refresh its cookie without
@@ -202,6 +205,7 @@ public class MainActivity extends ComponentActivity {
             String path = destination != null ? destination : getPreferences(MODE_PRIVATE).getString("page", "/");
             destination = null;
             didPause = false;
+            Timing.mark("page-load");
             web.loadUrl(endpoint.origin + (validPath(path) ? path : "/"));
         } else resumePage();
         for (Runnable action : new ArrayList<>(afterConnect)) action.run();
@@ -259,7 +263,11 @@ public class MainActivity extends ComponentActivity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 if (bridge != null) bridge.nextDocument();
             }
-            @Override public void onPageFinished(WebView view, String url) { deliverInsets(); }
+            @Override public void onPageFinished(WebView view, String url) {
+                Timing.mark("page-finished");
+                deliverInsets();
+            }
+            @Override public void onPageCommitVisible(WebView view, String url) { Timing.mark("page-visible"); }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 // Android killed or lost the page's renderer. Never let it take the app down: rebuild the
                 // WebView and open the same page, whose own draft restores what was on it.
@@ -340,6 +348,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void back() {
+        Timing.mark("back");
         if (web == null || !connected) { finish(); return; }
         if (backInFlight) return;
         backInFlight = true;
