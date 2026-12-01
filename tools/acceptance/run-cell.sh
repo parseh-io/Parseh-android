@@ -23,6 +23,8 @@ fi
 "${suite[@]}" "${permissions[@]}" || result=1
 # Ten minutes in another app, killed processes and a renderer crash: Parseh comes back on the same page.
 "${suite[@]}" --only stays-alive || result=1
+# Cold starts, and every tap, back and home within 1 s (2 s while a sync runs): tests/android/responsive.py.
+"${suite[@]}" --only responsive || result=1
 if [[ "${DENY_NOTIFICATIONS:-false}" == true ]]; then
     "${suite[@]}" --only export-recovery || result=1
 fi

@@ -400,7 +400,7 @@ def run():
                         help="run selected screen-lock checks with --only locked-sync")
     parser.add_argument("--timeout-worker", action="store_true",
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
-    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive"])
+    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive"])
     parser.add_argument("--away-minutes", type=float, default=10,
                         help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
@@ -448,6 +448,10 @@ def run():
         assert page.js("ParsehApp.setBackgroundSync('open-only').then(v => v === 'open-only')")
         token = uuid.uuid4().hex[:8]
         doc = None
+        if args.only == "responsive":
+            from responsive import check as responsive
+            responsive(target, page, stack, args.app, tmp)
+            return
         if args.only == "stays-alive":
             from stays_alive import run as stays_alive
             stays_alive(target, page, stack, args.away_minutes)
