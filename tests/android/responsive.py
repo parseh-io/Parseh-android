@@ -171,8 +171,12 @@ def navigate(target, page, label, how, arg, expect=None, limit=90, port=None):
             stalls.append({"after": round(waited, 2), "connections": count(target, port, activity, engine)})
         time.sleep(.05)
     if result is None:
+        # Who had the key: Parseh's window or another (a system sheet takes Android's back first).
+        focus = [line.strip() for line in target.adb("shell", "dumpsys", "window", check=False).splitlines()
+                 if "mCurrentFocus" in line or "mFocusedApp" in line]
         return {"label": label, "stuck": True, "after": limit, "stalls": stalls,
-                "path": page.js("location.pathname")}
+                "path": page.js("location.pathname"), "focus": focus,
+                "back_reached_parseh": "back" in marks(target)}
     if how == "key":
         back = marks(target).get("back")
         if back and back[0][1]:
@@ -213,7 +217,8 @@ def round_trip(target, page, port, shelf="/m/books/", add="/m/books/add/"):
     def step(label, how, arg, expect):
         row = navigate(target, page, label, how, arg, expect, port=port)
         rows.append(row)
-        print("  %-38s %s" % (label, "STUCK" if row.get("stuck") else "%5d ms to paint (navigation after %d ms, "
+        print("  %-38s %s" % (label, "STUCK at %s; back reached Parseh: %s; focus: %s" % (
+              row["path"], row.get("back_reached_parseh"), row.get("focus")) if row.get("stuck") else "%5d ms to paint (navigation after %d ms, "
               "first byte %d ms)" % (row["to_paint_ms"], row["to_navigation_ms"], row["ttfb_ms"])), flush=True)
         return row
 
@@ -335,6 +340,8 @@ def check(target, page, stack, apk, root):
     from acceptance import pair_partner, start_partner
     from locked_sync import Computer, MIB
     problems = []
+    # Asked once, when the first sync starts: Android's back answers that box, not the page under it.
+    target.adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     for n in range(3):
         cold = cold_start(target, "cold")["phases"]
         print("Cold start %d: %s" % (n + 1, cold), flush=True)
