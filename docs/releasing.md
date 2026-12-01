@@ -4,7 +4,7 @@ An Android tag prepares a candidate. The owner can install the signed candidate 
 
 ## Pin the upstream release
 
-Build 3 pins the released Parseh a0.7.2 archive at SHA-256 `8b3c7bfbb72f94c7ee24c487b72748f71a06deaca193815ea5c5cd3d5778749d`. Builds 1 and 2 pinned a0.7.1 at `ed79a9f9c32e7631eb9287d3b6d7556de1314b6f0cfdb606d67f4841008416ff`. The shell needs a0.7.2 or later: it reads `/__ready`, `/__work` and `parseh:job-sent`. [Upstream release](https://github.com/parseh-io/Parseh/releases/tag/a0.7.2)
+Build 4 pins the released Parseh a0.7.3 archive at SHA-256 `d9ff86275e7ca3e135766c009589741dcc197ea57cc078dc1e10a8e39cd4c476` (release commit `76693a650f0e1062431c72ff827495aaf9065344`). Build 3 pinned a0.7.2 at `8b3c7bfbb72f94c7ee24c487b72748f71a06deaca193815ea5c5cd3d5778749d`. Builds 1 and 2 pinned a0.7.1 at `ed79a9f9c32e7631eb9287d3b6d7556de1314b6f0cfdb606d67f4841008416ff`. The shell needs a0.7.3 or later: it reads `/__ready`, `/__work` and `parseh:job-sent`, and posts shared answers to `/__answers/incoming`. [Upstream release](https://github.com/parseh-io/Parseh/releases/tag/a0.7.3)
 
 1. Open the published tag's **Assets**. Use the zip made by Parseh's release workflow and the adjacent `.zip.sha256`. The workflow packages a single directory containing `VERSION` and `.parseh-release.json`, which records the commit and each shipped file's size and SHA-256. [Upstream release workflow](https://github.com/parseh-io/Parseh/blob/main/.github/workflows/release.yml)
 2. In an empty temporary directory, download both assets and check the bytes. For example, to reproduce the build 1 input check:
