@@ -365,22 +365,16 @@ def kill_and_resume(target, page, stack, host, peer, denied):
         assert title and "sync" in title[1].lower(), notification[:2500]
         wake(target)
         target.adb("shell", "cmd", "statusbar", "expand-notifications")
-        def opened():
-            return page.js("location.pathname === '/m/settings/devices/' && !document.hidden")
-        # With two work cards Android bundles them: the first tap opens the bundle, the second the card.
-        for attempt in range(3):
-            tap(target, title[1])
-            try:
-                until("foreground notification opened Your computers", opened, 8)
-                break
-            except AssertionError as error:
-                if attempt == 2:
-                    xml = target.adb("shell", "uiautomator dump /data/local/tmp/parseh-shade.xml >/dev/null && "
-                                     "cat /data/local/tmp/parseh-shade.xml", check=False)
-                    error.add_note("On screen: " + repr(re.findall(r'(?:text|content-desc)="([^"]+)"', xml)[:40]))
-                    error.add_note("Page: " + repr(page.js("[location.pathname, document.hidden]")))
-                    raise
-                target.adb("shell", "cmd", "statusbar", "expand-notifications")
+        tap(target, title[1])
+        try:
+            until("foreground notification opened Your computers", lambda:
+                  page.js("location.pathname === '/m/settings/devices/' && !document.hidden"))
+        except AssertionError as error:
+            xml = target.adb("shell", "uiautomator dump /data/local/tmp/parseh-shade.xml >/dev/null && "
+                             "cat /data/local/tmp/parseh-shade.xml", check=False)
+            error.add_note("On screen: " + repr(re.findall(r'(?:text|content-desc)="([^"]+)"', xml)[:40]))
+            error.add_note("Page: " + repr(page.js("[location.pathname, document.hidden]")))
+            raise
         sleep_screen(target)
     else:
         assert not active_notification(target)
