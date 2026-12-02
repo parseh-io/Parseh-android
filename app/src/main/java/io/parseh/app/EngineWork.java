@@ -30,10 +30,15 @@ import org.json.JSONObject;
 final class EngineWork {
     private static final long POLL_MS = 3_000;
     private static final long REDRAW_MS = 1_000;
+    // Work that stops and starts again within this long keeps its card: no flicker, no burst of notifications.
+    private static final long SETTLE_MS = 2_500;
     private static final int NOTIFICATION = 2;
     // Every further record of /__work has a card of its own, tagged by the record, with this id.
     private static final int MORE = 4;
     private static final long MORE_EXPIRES_MS = 90_000;
+    // A group of Parseh's own, with no summary: Android then shows each card as it is and never bundles them into a
+    // summary of its own, whose tap only returns to Parseh instead of opening the card's page.
+    private static final String GROUP = "io.parseh.app.work";
     private static final String CHANNEL = "parseh-sync-active";
     private static final String READY_CHANNEL = "parseh-ready";
     private final EngineService service;
@@ -45,6 +50,8 @@ final class EngineWork {
     private final Runnable retryVisible = this::retryVisiblePromotion;
     private final Runnable redraw = this::redraw;
     private final Runnable redrawMore = this::drawMore;
+    private final Runnable settle = this::settle;
+    private final java.util.Map<String, Long> moreLastSeen = new java.util.HashMap<>();
     private final java.util.Map<String, String> shownMore = new java.util.HashMap<>();
     private final java.util.Map<String, Long> shownMoreAt = new java.util.HashMap<>();
     private long moreAt;
@@ -337,6 +344,7 @@ final class EngineWork {
         if (closed || cancelledWorker) return;
         if (valid) {
             if (result != null) {
+                main.removeCallbacks(settle);
                 lastConfirmed = SystemClock.elapsedRealtime();
                 active = result;
                 main.removeCallbacks(releaseStarted);
@@ -344,8 +352,14 @@ final class EngineWork {
                 else if (!requesting && !denied) requestStart();
                 else if (denied) showBoundNotification();
             } else if (!syncing || active == null) {
-                boolean wasActive = active != null;
-                endProtection(wasActive);
+                if (active != null && SystemClock.elapsedRealtime() - lastConfirmed < SETTLE_MS) {
+                    // Parseh's work door can go idle for a moment between two steps of one piece of work.
+                    main.removeCallbacks(settle);
+                    main.postDelayed(settle, SETTLE_MS - (SystemClock.elapsedRealtime() - lastConfirmed));
+                } else {
+                    main.removeCallbacks(settle);
+                    endProtection(active != null);
+                }
             }
         } else if (active != null && !syncing && SystemClock.elapsedRealtime() - lastConfirmed >= 30_000) {
             // An unavailable local status endpoint must not leave a stale job in the
@@ -357,6 +371,12 @@ final class EngineWork {
             recheckAfterHide = false;
             main.postDelayed(poll, POLL_MS);
         }
+    }
+
+    /** The work stayed idle for SETTLE_MS: now its card goes. */
+    private void settle() {
+        if (closed || cancelledWorker || active == null) return;
+        observed(snapshotValid ? fromSnapshot(snapshot) : null, snapshotValid);
     }
 
     private void requestStart() {
@@ -450,16 +470,22 @@ final class EngineWork {
         java.util.List<Work> others = active != null && (foreground || fallbackTitle != null)
                 ? active.others : java.util.Collections.emptyList();
         NotificationManager manager = service.getSystemService(NotificationManager.class);
+        long now = SystemClock.elapsedRealtime();
         java.util.Set<String> keep = new java.util.HashSet<>();
-        for (Work other : others) keep.add(other.key);
+        for (Work other : others) { keep.add(other.key); moreLastSeen.put(other.key, now); }
+        boolean lingering = false;
         for (String gone : new java.util.ArrayList<>(shownMore.keySet())) {
             if (keep.contains(gone)) continue;
+            Long seen = moreLastSeen.get(gone);
+            // A record that comes back within SETTLE_MS keeps its card (the main card's work is shown meanwhile).
+            if (active != null && seen != null && now - seen < SETTLE_MS) { lingering = true; continue; }
             manager.cancel(gone, MORE);
             shownMore.remove(gone);
             shownMoreAt.remove(gone);
+            moreLastSeen.remove(gone);
         }
+        if (lingering) main.postDelayed(redrawMore, SETTLE_MS);
         if (others.isEmpty()) return;
-        long now = SystemClock.elapsedRealtime();
         if (now - moreAt < REDRAW_MS) {
             // Android drops rapid updates. Show the newest progress once a second.
             main.postDelayed(redrawMore, REDRAW_MS - (now - moreAt));
@@ -485,6 +511,7 @@ final class EngineWork {
 
     private void clearMore() {
         main.removeCallbacks(redrawMore);
+        moreLastSeen.clear();
         NotificationManager manager = service.getSystemService(NotificationManager.class);
         for (String key : shownMore.keySet()) manager.cancel(key, MORE);
         shownMore.clear();
@@ -560,7 +587,8 @@ final class EngineWork {
         Notification.Builder card = new Notification.Builder(service, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle(work.title)
                 .setContentText(work.text).setContentIntent(tap)
-                .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true).setTimeoutAfter(expiresAfter);
+                .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true).setTimeoutAfter(expiresAfter)
+                .setGroup(GROUP);
         if (work.more != null) card.setSubText(work.more);
         if (work.total > 0) card.setProgress(1000, (int) (work.done * 1000 / work.total), false);
         else if (work.indeterminate) card.setProgress(0, 0, true);
@@ -590,7 +618,8 @@ final class EngineWork {
                 .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle(READY.title)
                 .setContentText(READY.text).setContentIntent(tap)
                 .addAction(new Notification.Action.Builder(null, "Close Parseh", close).build())
-                .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE);
+                .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
+                .setGroup(GROUP);
         if (Build.VERSION.SDK_INT >= 31) card.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED);
         return card.build();
     }
@@ -700,6 +729,7 @@ final class EngineWork {
         main.removeCallbacks(releaseStarted);
         main.removeCallbacks(retryVisible);
         main.removeCallbacks(redraw);
+        main.removeCallbacks(settle);
         endProtection(false);
         if (watcher != null) watcher.interrupt();
         reader.shutdownNow();
