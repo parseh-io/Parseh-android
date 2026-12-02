@@ -81,6 +81,14 @@ public final class SyncWorker extends Worker {
             // this binding until completion, loss of constraints, or its scheduling limit.
             CompletableFuture.anyOf(session.syncInBackground(), released).get();
             if (isStopped() || released.isDone() || !Background.canSync(context)) return Result.retry();
+            // The engine's start resumed what Parseh left open; what still waits gets its own start (Resume).
+            try {
+                org.json.JSONObject pending = Resume.ask(endpoint);
+                Resume.record(context, pending);
+                Resume.schedule(context, pending);
+            } catch (Exception unknown) {
+                Log.w("Parseh", "Could not ask Parseh what waits to be resumed", unknown);
+            }
             if (!Background.isForeground()) {
                 Background.announce(context, endpoint, Background.tapKey(context),
                         () -> !isStopped() && !released.isDone() && !Background.isForeground());

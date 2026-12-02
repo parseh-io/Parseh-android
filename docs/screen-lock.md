@@ -138,6 +138,22 @@ If Android kills the page's process anyway, the activity returns to the remember
 - both processes killed;
 - Close from the card and a swipe from recent apps.
 
+### Work Parseh left open (Parseh a0.7.5)
+
+From a0.7.5, Parseh saves the work it can resume:
+- jobs a computer has taken;
+- a film's upload for transcription;
+- the queue of recordings and films being fetched;
+- a backup's load and reading-help downloads.
+
+When the engine starts, Parseh goes on with this work, and `/__work` lists it with `resumed: true`. The shell keeps its foreground service for it as for any other work. Parseh answers `/__ready` before its recovery has begun, so the shell waits for the first long-poll answer before it treats the engine as idle.
+
+The engine asks `GET /__work/pending` (`{"pending", "needs_unmetered"}`) when it is ready and whenever a piece of work ends. It keeps the answer in `no_backup/resume.json`. Two things then start Parseh again:
+- **After a restart:** `BootReceiver` schedules a one-off WorkManager job (`ResumeWorker`) when that file says work waits. The job needs any network, or Wi-Fi only when every waiting task needs Wi-Fi. Since Android 15 a boot receiver may not start a data-sync foreground service, so the job may begin a little after the restart. It holds the engine while the resumed work runs, up to nine minutes. What is still left gets another such job.
+- **The hourly sync:** it asks the same question when it ends, and schedules that job if work still waits.
+
+The engine also tells Parseh whether the network is metered: `POST /__network` with `{"metered": …}`, at start and on every change of Android's default network. Parseh uses it for its setting "Resume large downloads on mobile data". A Parseh before a0.7.5 has neither door; its 404 counts as nothing pending, and the network report is ignored. [Resume](../app/src/main/java/io/parseh/app/Resume.java)
+
 ### Idle cost, one hour in recent apps
 
 [`tools/acceptance/measure-idle.sh`](../tools/acceptance/measure-idle.sh) installs a release APK signed with a throwaway key on a fresh Pixel 7 emulator (API 36, Google APIs, x86_64). It opens Parseh and waits four minutes for its first start. It then goes Home, turns the screen off, unplugs the virtual battery, resets BatteryStats and samples every five minutes for 60 minutes.

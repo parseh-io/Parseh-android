@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
@@ -62,6 +63,10 @@
                 android:value="Keeps the person's open Parseh session (the local engine and the page) alive while the app stays in recent apps, so they can switch to another app and return to the same page. Ends when the app is removed from recents or closed from the notification."/>
         </service>
         <service android:name=".KeepService" android:exported="false"/>
+        <!-- After a restart: Parseh goes on with the work it left open (Resume). -->
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+        </receiver>
         <!-- Parseh's long tools (a reader's build), in a Python of their own so the pages keep their answers. -->
         <service android:name=".BuildService" android:exported="false" android:process=":build"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"

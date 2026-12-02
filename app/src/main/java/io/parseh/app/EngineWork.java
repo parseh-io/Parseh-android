@@ -119,6 +119,17 @@ final class EngineWork {
         watcher.setDaemon(true);
         watcher.start();
         watchNetwork();
+        recordPending();
+    }
+
+    /** What Parseh still has to resume, kept for the next start of the phone (Resume). */
+    private void recordPending() {
+        Engine.Endpoint to = endpoint;
+        if (closed || to == null) return;
+        reader.execute(() -> {
+            try { Resume.record(service, Resume.ask(to)); }
+            catch (Exception error) { Log.w("Parseh", "Could not ask Parseh what waits to be resumed", error); }
+        });
     }
 
     /** Parseh holds large downloads back on a metered network unless the person allows them; it asks the shell. */
@@ -699,6 +710,7 @@ final class EngineWork {
     }
 
     private void endProtection(boolean finished) {
+        if (finished) recordPending();
         active = null;
         clearMore();
         clearBoundNotification();
