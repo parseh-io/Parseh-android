@@ -25,3 +25,26 @@ On a0.7.2, the long starts and the slow hub came from the Nastaliq web font. Swi
 The import row is the exception. While the device itself unpacks a book and builds its reader, the engine answers more slowly. On the slowed emulator, every visit to the book add page during the import started the unpacking again: there were ten "Unpacking" records at once. Parseh fixed that in a0.7.4.
 
 **a0.7.4** (2 December 2026) fixes the repeated unpacking. In the same loop on the slowed emulator, `/__work` showed one "Unpacking" record, and the 300-chapter import took 89 s instead of 460 s. Taps during it took a median of 1.0 s and at worst 4.9 s, because the engine is busy building the reader. On a0.7.4 the check passed on both emulators: cold starts took 1.08–1.15 s plain and 5.05–5.53 s slowed.
+
+## A second process for Parseh's long tools (`:build`, for Parseh a0.7.5)
+
+Parseh runs its tools inside the engine in the app mode, a reader's build among them (`lib/inproc.py`). A build holds the engine's Python interpreter for as long as it runs, so the pages wait. From a0.7.5, Parseh's `inproc.run_python` calls `io.parseh.app.BuildProcess.run(script, argvJson, cwd, timeoutMs)` when the shell has it ([BuildProcess](../app/src/main/java/io/parseh/app/BuildProcess.java)).
+
+- The tool runs in `BuildService`, in the `:build` process, with a Python interpreter of its own. It runs there the same way Parseh's own `inproc.run_main` runs it in the engine.
+- The answer is `{"returncode", "stdout", "stderr"}`. Only the calling thread waits.
+- The process is bound with the engine's importance and runs builds at background priority. It stays between the builds of one import and ends a minute after the last one, freeing its memory.
+- A timeout stops the process, and the next build starts a fresh one.
+
+Until Parseh calls it itself, a debug build routes `inproc.run_python` there from outside when `no_backup/measure/build-process` exists (`android_measure.route_builds`).
+
+Measured on the slowed emulator, while a 300-chapter Persian book was imported. Its reader's build (`tex2html.py`) took 56–62 s.
+
+| | Build in the engine (today) | Build in `:build` |
+|---|---|---|
+| Tap, back or home during the import | median 1.39 s, worst 3.0 s | median 0.61–0.75 s, worst 1.5–1.6 s |
+| Engine memory (PSS) | 150 MiB → 1,056 MiB during the build | 150–197 MiB |
+| `:build` memory (PSS) | — | 57–71 MiB idle, up to 1.0–1.2 GB during this build |
+| `:build` start, first build | — | 0.5 s for the process, then 1.2 s for its Python |
+| `:build` a minute after the build | — | gone |
+
+The page's first byte stays at 0.2–0.6 s during the build. What remains of the wait is the page's own drawing, which shares the device's two cores with the build.
