@@ -55,6 +55,10 @@ def permission(target, deny):
     button = ":id/permission_deny_button" if deny else ":id/permission_allow_button"
     accepted = {"don't allow", "deny", "not now"} if deny else {"allow"}
     labels = []
+    # Since Parseh a0.7.3 the app asks first, at the first pairing or sync, in its own box ("Allow
+    # notifications?" with the page's sentence); Continue leads to Android's own request, Not now ends it.
+    ours = {"not now"} if deny else {"continue"}
+    seen = {"ours": False}
     def dialog_button():
         xml = target.adb("shell", "uiautomator dump /data/local/tmp/parseh-dialog.xml >/dev/null "
                                 "&& cat /data/local/tmp/parseh-dialog.xml", check=False)
@@ -67,16 +71,21 @@ def permission(target, deny):
                 labels.append(text)
             in_prompt = "permissioncontroller" in node.get("package", "") or "packageinstaller" in node.get("package", "")
             label = text.replace("’", "'").casefold()
+            mine = node.get("package", "") == PACKAGE and node.get("class", "").endswith("Button") and label in ours
             if node.get("enabled") == "true" and (node.get("resource-id", "").endswith(button)
-                                                   or (in_prompt and label in accepted)):
-                return list(map(int, re.findall(r"\d+", node.get("bounds"))))
+                                                   or (in_prompt and label in accepted) or mine):
+                return list(map(int, re.findall(r"\d+", node.get("bounds")))) + [mine]
     try:
-        a, b, c, d = eventually("Android notification permission on first sent job", dialog_button, 45)
+        while True:
+            a, b, c, d, mine = eventually("Android notification permission on first sent job", dialog_button, 45)
+            target.adb("shell", "input", "tap", str((a+c)//2), str((b+d)//2))
+            if not mine or deny:
+                break
+            time.sleep(1)
     except AssertionError as e:
         activity = target.adb("shell", "dumpsys", "activity", "activities")
         foreground = [line.strip() for line in activity.splitlines() if "topResumedActivity=" in line]
         raise AssertionError(f"{e}. Foreground {foreground}. Android labels {labels[-20:]}") from e
-    target.adb("shell", "input", "tap", str((a+c)//2), str((b+d)//2))
 
 
 def scheduler_job(target):
@@ -107,7 +116,9 @@ def check_job(target, page, stack, peer, computer, token, deny):
     print("Announced the sent job with parseh:job-sent", flush=True)
     if int(target.adb("shell", "getprop", "ro.build.version.sdk")) >= 33:
         permission(target, deny)
-    target.adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    # The hourly worker takes over when Parseh is not open: out of recent apps (build 4 keeps it while it is there).
+    from acceptance import leave_recents
+    leave_recents(target)
     eventually("foreground server to stop", lambda: not target.adb("shell", "pidof", PACKAGE + ":engine", check=False))
     computer("/settings/api/devices/switches", {"accept": True})
     # Advance the periodic schedule on this emulator. Each execution still runs a real Worker.

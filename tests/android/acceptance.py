@@ -143,6 +143,19 @@ class Page:
         return json.loads(out)
 
 
+def leave_recents(target):
+    """Parseh out of recent apps, as a swipe takes it (build 4 keeps its engine while it is there). By the task's id:
+    a swipe in the recent-apps screen takes whichever card is in the middle."""
+    rows = target.adb("shell", "dumpsys", "activity", "recents").splitlines()
+    ids = [m[1] for row in rows if "* Recent #" in row and ":" + APP + "}" in row
+           for m in [re.search(r" #(\d+) type=", row)] if m]
+    for task in ids:
+        target.adb("shell", "am", "stack", "remove", task, check=False)
+    until("Parseh out of recent apps", lambda: not any(
+        "* Recent #" in row and ":" + APP + "}" in row
+        for row in target.adb("shell", "dumpsys", "activity", "recents").splitlines()), 20)
+
+
 def start_partner(stack, apk, root, prepare=None, launcher="serve.py"):
     # The partner gets exactly the payload the installed APK carries, including its release manifest.
     with zipfile.ZipFile(apk) as android:
@@ -278,6 +291,10 @@ def edit_and_restore(target, page, stack):
     target.adb("shell", "input", "keyevent", "HOME")
     # From build 4 the page's process stays while Parseh is in recent apps, so Android's "am kill" spares it.
     # Kill it as a low-memory kill would (a userdebug emulator's su): the draft must still come back.
+    until("Parseh in the background", lambda: not any(
+        ("topResumedActivity" in row or "mResumedActivity" in row) and APP + "/" in row
+        for row in target.adb("shell", "dumpsys", "activity", "activities").splitlines()))
+    time.sleep(3)
     def killed():
         pid = target.pid()
         if pid:

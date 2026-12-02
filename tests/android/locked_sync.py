@@ -103,8 +103,27 @@ def foreground_service(target):
 
 
 def active_notification(target):
+    """The ongoing work card, if any. Build 4's "Parseh is ready" card (same id, kept in recent apps) is not work."""
     keys = target.adb("shell", "cmd", "notification", "list").splitlines()
-    return next((key for key in keys if key.split("|")[1:3] == [APP, FGS_ID]), None)
+    for key in keys:
+        if key.split("|")[1:3] == [APP, FGS_ID]:
+            dump = target.adb("shell", "cmd", "notification", "get", shlex.quote(key), check=False)
+            if "android.title=String (Parseh is ready)" not in dump and "channel=parseh-ready" not in dump:
+                return key
+    return None
+
+
+def kept(target):
+    """Build 4: Parseh in recent apps holds its engine in a quiet foreground service with the ready card."""
+    services = target.adb("shell", "dumpsys", "activity", "services", APP)
+    record = services.split(APP + "/.EngineService", 1)
+    head = record[1].split("ServiceRecord{", 1)[0] if len(record) == 2 else ""
+    return "isForeground=true" in head and "channel=parseh-ready" in head
+
+
+def released(target):
+    """The work let go: no work card, and the service stopped or back to the ready card."""
+    return not active_notification(target) and (not foreground_service(target) or kept(target))
 
 
 def work_door(page):
@@ -201,27 +220,42 @@ def idle(target, page, stack, path, token):
     pid = engine(target)
     sleep_screen(target)
     time.sleep(4)
-    assert not foreground_service(target) and not active_notification(target)
+    assert released(target)
     assert not transfer_wake_lock(target.adb("shell", "dumpsys", "power"))
     wake(target)
     same_page(target, page, path, token, mark)
     assert engine(target) == pid
 
+    # Build 4: while Parseh is in recent apps a long idle lock keeps the engine, quietly: no work card, no CPU lock.
+    # (Coming back to the page asks for a sync with the paired computer: that work may run, then it must let go.)
+    sleep_screen(target)
+    for _ in range(60):
+        assert engine(target) == pid, "the kept engine was replaced while locked"
+        assert foreground_service(target), "the kept engine lost its foreground service while locked"
+        time.sleep(1)
+    until("the kept engine idle again while locked", lambda: released(target), 120)
+    assert asleep(target) and engine(target) == pid
+    until("no CPU lock once idle", lambda: not transfer_wake_lock(target.adb("shell", "dumpsys", "power")), 30)
+    # Removed from recent apps, the idle engine goes; the editor and its draft come back on the next start.
+    wake(target)
+    from acceptance import leave_recents
+    leave_recents(target)
     sleep_screen(target)
     end = time.monotonic() + 150
     while engine(target):
-        assert not foreground_service(target) and not active_notification(target), "idle screen-off FGS"
-        assert time.monotonic() < end, "idle engine stayed alive"
+        assert not active_notification(target), "idle screen-off work card"
+        assert time.monotonic() < end, "idle engine stayed alive after leaving recent apps"
         time.sleep(1)
-    assert asleep(target) and not active_notification(target)
+    assert asleep(target) and not active_notification(target) and not foreground_service(target)
     assert not transfer_wake_lock(target.adb("shell", "dumpsys", "power"))
     wake(target)
+    target.open()
     page = target.page(stack)
     until("persisted editor and draft after idle engine shutdown", lambda:
           page.js("location.pathname === " + json.dumps(path) +
                   " && document.querySelector('#src')?.value.endsWith(" + json.dumps(token) + ")"))
-    print("PASS: idle short lock preserved the live editor without a splash; long idle lock released the engine "
-          "without a foreground service and restored the saved draft", flush=True)
+    print("PASS: idle short lock preserved the live editor without a splash; a long idle lock kept the engine "
+          "quietly; out of recent apps the engine stopped, and the saved draft came back", flush=True)
     return page
 
 
@@ -275,8 +309,7 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
     assert rows[-1][0] - locked >= 180, "exchange finished before three minutes of screen-off time"
     for sha in digests:
         verify_offsets(rows, sha, 4 * MIB)
-    until("sync to release its foreground service and notification while locked",
-          lambda: not foreground_service(target) and not active_notification(target), 100)
+    until("sync to release its foreground service and notification while locked", lambda: released(target), 100)
     assert asleep(target)
     assert not transfer_wake_lock(target.adb("shell", "dumpsys", "power")), "finished transfer retained CPU lock"
     check_files(target, manifest)
@@ -306,8 +339,7 @@ def visible_sync(target, page, stack, host, port, api):
         return text and text.startswith("The first sync brings everything this device keeps")
     until("the page's own line in the notification", page_line, 60)
     print("Notification with the page's line:", said, flush=True)
-    until("visible sync to finish and release its notification",
-          lambda: not foreground_service(target) and not active_notification(target), 150)
+    until("visible sync to finish and release its notification", lambda: released(target), 150)
     check_files(target, files)
     print("PASS: the page's busy() line showed in the ongoing notification; idle released the service", flush=True)
     return peer
@@ -385,6 +417,9 @@ def hourly_clock(target):
 
 def worker(target, page, host, denied, force_timeout):
     assert page.js("ParsehApp.setBackgroundSync('hourly-any')") == "hourly-any"
+    # The hourly worker is for when Parseh is not open: out of recent apps (build 4 keeps it while it is there).
+    from acceptance import leave_recents
+    leave_recents(target)
     sleep_screen(target)
     until("idle process stopped before hourly run", lambda: not engine(target), 150)
     size = 40 * MIB
@@ -492,8 +527,7 @@ def worker(target, page, host, denied, force_timeout):
         duration = time.monotonic() - start
         assert duration > 615, f"long worker finished too soon ({duration:.1f}s)"
         verify_offsets(host.chunks({sha}), sha, size, resumed_at)
-        until("completed hourly transfer removed its progress notification",
-              lambda: not active_notification(target) and not foreground_service(target), 30)
+        until("completed hourly transfer removed its progress notification", lambda: released(target), 30)
         until("idle hourly service released its process", lambda: not engine(target), 140)
         events = evidence()
         if force_timeout:

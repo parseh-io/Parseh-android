@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from acceptance import APP, until
 from locked_sync import (MIB, STORE, active_notification, assert_progress_card, asleep, card, check_files,
-                         foreground_service, sleep_screen, verify_offsets, wake, work_door)
+                         foreground_service, released, sleep_screen, verify_offsets, wake, work_door)
 
 
 SIZE = 16 * MIB
@@ -39,8 +39,7 @@ def locked(target, host, sha, journal, denied, label, expected=None):
     verify_offsets(rows, sha, SIZE)
     duration = rows[-1][0] - start
     assert duration > 35, f"{label} completed after only {duration:.1f}s locked"
-    until(f"{label} foreground and notification to end", lambda:
-          not foreground_service(target) and not active_notification(target), 100)
+    until(f"{label} foreground and notification to end", lambda: released(target), 100)
     power = target.adb("shell", "dumpsys", "power")
     assert not re.search(r"^\s*PARTIAL_WAKE_LOCK\s+'Parseh:transfer'", power, re.MULTILINE), f"{label}: CPU lock retained"
     assert asleep(target)
@@ -60,7 +59,7 @@ def fetch_one(target, page, host, peer, denied):
         files = page.api(path).get("files", [])
         return any(f["inner"] == "media.mp4" and not f["here"] for f in files)
     until("film held without its heavy file", omitted, 150)
-    until("initial inventory sync to become idle", lambda: not foreground_service(target), 80)
+    until("initial inventory sync to become idle", lambda: released(target), 80)
     assert not host.chunks({sha}), "inventory fetched the bytes before the individual fetch"
     jobs = page.api("/m/holds/api/fetch-files", {"unit": owner, "inners": ["media.mp4"]})["jobs"]
     assert len(jobs) == 1 and jobs[0]["sha"] == sha and jobs[0]["state"] in ("waiting", "fetching"), jobs
