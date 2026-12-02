@@ -276,10 +276,14 @@ def edit_and_restore(target, page, stack):
     print("PASS: edit survived rotation and split screen without reload and Android back closed the sheet", flush=True)
 
     target.adb("shell", "input", "keyevent", "HOME")
+    # From build 4 the page's process stays while Parseh is in recent apps, so Android's "am kill" spares it.
+    # Kill it as a low-memory kill would (a userdebug emulator's su): the draft must still come back.
     def killed():
-        target.adb("shell", "am", "kill", APP)
+        pid = target.pid()
+        if pid:
+            target.adb("shell", "su", "0", "kill", "-9", pid, check=False)
         return not target.pid()
-    until("Android reclaimed the background activity process", killed, 65)
+    until("the background activity process killed", killed, 65)
     target.open()
     page = target.page(stack)
     until("reopened editor and persisted draft",

@@ -19,7 +19,7 @@ def locked(target, host, sha, journal, denied, label, expected=None):
     until(f"{label} to exchange a real chunk", lambda: host.chunks({sha}, journal), 120)
     sleep_screen(target)
     start = time.monotonic()
-    until(f"dataSync service during {label}", lambda: foreground_service(target), 15)
+    until(f"foreground service during {label}", lambda: foreground_service(target), 15)
     if not denied:
         until(f"ongoing {label} notification", lambda: active_notification(target), 15)
         if expected:

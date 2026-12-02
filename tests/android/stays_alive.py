@@ -72,8 +72,11 @@ def run(target, page, stack, away_minutes=10):
     away(target, 1)
     page = come_back(target, stack)
     until("Parseh kept in a quiet foreground service", lambda: kept(target))
-    notification = target.adb("shell", "dumpsys", "notification", "--noredact")
-    assert "Parseh is ready" in notification and "Close Parseh" in notification, "no ready card"
+    # Work at the start (Parseh's tidying, a sync) has its own card first; the ready card follows it.
+    def ready_card():
+        notification = target.adb("shell", "dumpsys", "notification", "--noredact")
+        return "Parseh is ready" in notification and "Close Parseh" in notification
+    until("the ready card", ready_card, 90)
 
     # 1. Another app for a while, then back: the same document, no reload, no splash.
     page.goto(PAGE)

@@ -95,7 +95,9 @@ def foreground_service(target):
     dump = target.adb("shell", "dumpsys", "activity", "services", APP + "/.EngineService")
     if "isForeground=true" in dump:
         types = re.search(r"isForeground=true[^\n]*types=(0x[0-9a-fA-F]+)", dump)
-        assert types and int(types[1], 16) & 1, "foreground EngineService lacks Android's dataSync type"
+        # dataSync (0x1) for work; specialUse (0x40000000) while Parseh is kept in recent apps (build 4),
+        # which has no daily limit and holds the same work.
+        assert types and int(types[1], 16) & 0x40000001, "foreground EngineService lacks dataSync and specialUse"
         return True
     return False
 
@@ -239,7 +241,7 @@ def first_sync(target, page, stack, host, port, api, path, token, denied):
     mark = marker(target)
     sleep_screen(target)
     locked = time.monotonic()
-    until("active screen-off dataSync service", lambda: foreground_service(target), 15)
+    until("active screen-off foreground service", lambda: foreground_service(target), 15)
     if denied:
         assert not active_notification(target), "denied notification appeared in drawer"
         active_apps = target.adb("shell", "dumpsys", "activity", "services")
