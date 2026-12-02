@@ -22,4 +22,6 @@ Two emulators are used: a plain API 36 emulator, and the same emulator held to t
 
 On a0.7.2, the long starts and the slow hub came from the Nastaliq web font. Switching to it held the page's renderer for 6 to 15 s. From a0.7.3, the app's pages never load that font. The Persian labels on the hub use a 5 KB face of pre-shaped words, and the app does not offer a book's fourth level.
 
-The import row is the exception. While the device itself unpacks a book and builds its reader, the engine answers more slowly. On the slowed emulator, every visit to the book add page during the import started the unpacking again: there were ten "Unpacking" records at once. Parseh will fix that in a0.7.4.
+The import row is the exception. While the device itself unpacks a book and builds its reader, the engine answers more slowly. On the slowed emulator, every visit to the book add page during the import started the unpacking again: there were ten "Unpacking" records at once. Parseh fixed that in a0.7.4.
+
+**a0.7.4** (2 December 2026) fixes the repeated unpacking. In the same loop on the slowed emulator, `/__work` showed one "Unpacking" record, and the 300-chapter import took 89 s instead of 460 s. Taps during it took a median of 1.0 s and at worst 4.9 s, because the engine is busy building the reader. On a0.7.4 the check passed on both emulators: cold starts took 1.08–1.15 s plain and 5.05–5.53 s slowed.
