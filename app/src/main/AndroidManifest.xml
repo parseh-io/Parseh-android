@@ -62,6 +62,8 @@
                 android:value="Keeps the person's open Parseh session (the local engine and the page) alive while the app stays in recent apps, so they can switch to another app and return to the same page. Ends when the app is removed from recents or closed from the notification."/>
         </service>
         <service android:name=".KeepService" android:exported="false"/>
+        <!-- Parseh's long tools (a reader's build), in a Python of their own so the pages keep their answers. -->
+        <service android:name=".BuildService" android:exported="false" android:process=":build"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>

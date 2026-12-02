@@ -99,6 +99,7 @@ public final class EngineService extends Service {
         Timing.processStarted("engine");
         Timing.mark("service-create");
         work = new EngineWork(this, main);
+        BuildProcess.attach(this);
     }
 
     private void start(String identity) {

@@ -226,3 +226,31 @@ def start(home, tree):
 def ready():
     _ready_at[0] = now()
     mark("engine-answered")
+
+
+def flag(name):
+    """A switch the test sets with `run-as`, next to <home>/measure/on."""
+    return bool(OUT) and (OUT / name).is_file()
+
+
+def route_builds():
+    """Before Parseh a0.7.5 calls io.parseh.app.BuildProcess itself: send its tools (inproc.run_python) to the
+    ":build" process from outside, as a0.7.5 will, so the shell's side is measured on today's Parseh."""
+    import inproc
+    import subprocess
+    from java import jclass
+    build = jclass("io.parseh.app.BuildProcess")
+    original = inproc.run_python
+
+    def run_python(script, args=(), cwd=None, timeout=None, **kw):
+        script = os.path.abspath(os.path.join(cwd or os.getcwd(), script))
+        argv = [str(a) for a in args]
+        start = now()
+        answer = json.loads(build.run(script, json.dumps(argv), cwd or "", int((timeout or 0) * 1000)))
+        write("builds.jsonl", {"script": os.path.basename(script), "args": argv[:3], "returncode": answer["returncode"],
+                               "ms": round((now() - start) * 1000)})
+        return subprocess.CompletedProcess([sys.executable, script] + argv, answer["returncode"],
+                                           answer["stdout"], answer["stderr"])
+    run_python.original = original
+    inproc.run_python = run_python
+    mark("builds-routed")

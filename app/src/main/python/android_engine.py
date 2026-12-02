@@ -114,6 +114,8 @@ def launch(home_path, device, name, inbox, key):
     if MEASURE:
         MEASURE.mark("imported-serve")
         MEASURE.instrument(serve, tree)
+        if MEASURE.flag("build-process"):
+            MEASURE.route_builds()
     # The launcher declares these capabilities before the first pairing or inventory scan.
     # The person's per-kind and per-unit holding choices remain in Parseh's own settings.
     flags = syncid.device()
