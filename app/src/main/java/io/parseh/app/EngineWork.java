@@ -77,6 +77,9 @@ final class EngineWork {
         READY.text = "Tap to return. Swipe Parseh away from recent apps to close it.";
     }
     String notificationKey;
+    // Parseh's POST /__network (a0.7.5): whether the network is metered, at start and on every change.
+    private ConnectivityManager.NetworkCallback networkWatch;
+    private Boolean reportedMetered;
 
     EngineWork(EngineService service, Handler main) {
         this.service = service;
@@ -115,6 +118,48 @@ final class EngineWork {
         }, "Parseh work");
         watcher.setDaemon(true);
         watcher.start();
+        watchNetwork();
+    }
+
+    /** Parseh holds large downloads back on a metered network unless the person allows them; it asks the shell. */
+    private void watchNetwork() {
+        ConnectivityManager manager = service.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities now = manager.getNetworkCapabilities(manager.getActiveNetwork());
+        if (now != null) reportNetwork(metered(now));
+        networkWatch = new ConnectivityManager.NetworkCallback() {
+            @Override public void onCapabilitiesChanged(android.net.Network network, NetworkCapabilities caps) {
+                boolean value = metered(caps);
+                main.post(() -> reportNetwork(value));
+            }
+        };
+        try {
+            manager.registerDefaultNetworkCallback(networkWatch, main);
+        } catch (RuntimeException refused) {
+            networkWatch = null;
+            Log.w("Parseh", "Could not follow the network", refused);
+        }
+    }
+
+    private static boolean metered(NetworkCapabilities caps) {
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                && !(Build.VERSION.SDK_INT >= 30 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED));
+    }
+
+    private void reportNetwork(boolean value) {
+        if (closed || endpoint == null || Boolean.valueOf(value).equals(reportedMetered)) return;
+        reportedMetered = value;
+        Engine.Endpoint to = endpoint;
+        reader.execute(() -> {
+            try {
+                byte[] body = ("{\"metered\": " + value + "}").getBytes(StandardCharsets.UTF_8);
+                int status = to.post("/__network", "application/json", body, 10_000).getInt("status");
+                // A Parseh before a0.7.5 has no such door (404): nothing to tell it.
+                if (status / 100 != 2 && status != 404) Log.w("Parseh", "Parseh answered /__network with " + status);
+            } catch (Exception error) {
+                main.post(() -> { if (Boolean.valueOf(value).equals(reportedMetered)) reportedMetered = null; });
+                Log.w("Parseh", "Could not tell Parseh about the network", error);
+            }
+        });
     }
 
     private void snapshotArrived(JSONObject value, boolean valid) {
@@ -699,6 +744,11 @@ final class EngineWork {
 
     void close() {
         closed = true;
+        if (networkWatch != null) {
+            try { service.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkWatch); }
+            catch (RuntimeException gone) { /* already unregistered */ }
+            networkWatch = null;
+        }
         kept = false;
         releaseKeptPage();
         main.removeCallbacks(poll);
