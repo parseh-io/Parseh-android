@@ -170,7 +170,13 @@ def run(target, page, stack, away_minutes=10):
     # 8. Closed from the card: the same.
     target.open()
     page = target.page(stack)
-    until("Parseh kept again", lambda: kept(target), 60)
+    # Coming back, the page asks the computer for a sync, and the card shows it for a moment: a tap then lands on
+    # a card that is changing. Wait for the ready card to stay for five seconds in a row.
+    end, calm = time.monotonic() + 120, 0
+    while calm < 5:
+        calm = calm + 1 if kept(target) else 0
+        assert time.monotonic() < end, "Parseh was not kept again with its ready card"
+        time.sleep(1)
     close_from_card(target)
     until("the engine to end from the card", lambda: not pid(target, ENGINE), 30)
     assert "io.parseh.app/.MainActivity" not in target.adb("shell", "dumpsys", "activity", "recents"), \
