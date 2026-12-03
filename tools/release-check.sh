@@ -23,6 +23,8 @@ for program in git gh jq curl unzip tar python3 adb emulator avdmanager ffmpeg x
   command -v "$program" >/dev/null || missing+=("$program")
 done
 [[ -x "$tools/apksigner" && -x "$tools/zipalign" ]] || missing+=("build-tools;37.0.0")
+emulator_version=$(emulator -version 2>/dev/null | sed -n 's/^Android emulator version \([0-9.]*\).*/\1/p' | head -1 || true)
+[[ "$(printf '%s\n' 37.3.10 "$emulator_version" | sort -V | head -1)" == 37.3.10 ]] || missing+=("emulator 37.3.10 or later")
 [[ -d "$ANDROID_HOME/system-images/android-36/google_apis/x86_64" ]] || missing+=("system-images;android-36;google_apis;x86_64")
 for style in siunitx.sty physics.sty; do kpsewhich "$style" >/dev/null || missing+=("$style"); done
 if (( ${#missing[@]} )); then
@@ -136,10 +138,9 @@ done
 cell() {
   local avd=$1 port=$2 label=$3 orientation=$4 deny=$5 timeout=$6
   local serial="emulator-$port" log="$out/cells/$label-$orientation.log"
-  # The emulator draws with ANGLE on SwiftShader ("guest"): its plain SwiftShader ("software") crashed the phone
-  # emulator during film playback, and this machine's graphics card has no display to draw on.
+  # Software drawing needs emulator 37.3.10 or later: 37.2.13 crashed in SwiftShader during film playback.
   emulator -avd "$avd" -port "$port" -wipe-data -no-window -no-boot-anim -no-snapshot -noaudio \
-    -gpu guest -feature -Vulkan > "$out/cells/$label-$orientation.emulator.log" 2>&1 &
+    -gpu software -feature -Vulkan > "$out/cells/$label-$orientation.emulator.log" 2>&1 &
   local pid=$!
   timeout 300 adb -s "$serial" wait-for-device || { echo "emulator did not appear" >> "$log"; kill "$pid"; return 1; }
   local waited=0
