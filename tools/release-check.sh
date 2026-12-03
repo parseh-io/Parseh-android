@@ -29,7 +29,9 @@ if (( ${#missing[@]} )); then
   echo "Install first: ${missing[*]}" >&2
   exit 1
 fi
-for port in 5554 5556; do
+# PARSEH_CHECK_PORTS="phone tablet" moves the two emulators off ports another emulator already uses.
+read -r phone_port tablet_port <<< "${PARSEH_CHECK_PORTS:-5554 5556}"
+for port in "$phone_port" "$tablet_port"; do
   if adb devices | grep -q "^emulator-$port"; then
     echo "emulator-$port is already running. Stop it first: the check needs fresh emulators." >&2
     exit 1
@@ -55,7 +57,7 @@ mkdir -p "$out/cells"
 record="$out/record.txt"
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$record"; }
 cleanup() {
-  for port in 5554 5556; do adb -s "emulator-$port" emu kill >/dev/null 2>&1 || true; done
+  for port in "$phone_port" "$tablet_port"; do adb -s "emulator-$port" emu kill >/dev/null 2>&1 || true; done
 }
 trap cleanup EXIT
 trap 'note "FAIL: release check stopped at line $LINENO: $BASH_COMMAND"' ERR
@@ -190,8 +192,8 @@ lane() {
 }
 note "Running the four device cells"
 # The phone covers the hourly worker's timeout upright and refused notifications sideways, as before in CI.
-lane parseh_check_phone 5554 phone "false true" "true false" & phone=$!
-lane parseh_check_tablet 5556 tablet "false false" "false false" & tablet=$!
+lane parseh_check_phone "$phone_port" phone "false true" "true false" & phone=$!
+lane parseh_check_tablet "$tablet_port" tablet "false false" "false false" & tablet=$!
 result=0
 wait "$phone" || result=1
 wait "$tablet" || result=1
