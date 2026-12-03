@@ -134,8 +134,10 @@ done
 cell() {
   local avd=$1 port=$2 label=$3 orientation=$4 deny=$5 timeout=$6
   local serial="emulator-$port" log="$out/cells/$label-$orientation.log"
+  # The emulator draws with ANGLE on SwiftShader ("guest"): its plain SwiftShader ("software") crashed the phone
+  # emulator during film playback, and this machine's graphics card has no display to draw on.
   emulator -avd "$avd" -port "$port" -wipe-data -no-window -no-boot-anim -no-snapshot -noaudio \
-    -gpu software -feature -Vulkan > "$out/cells/$label-$orientation.emulator.log" 2>&1 &
+    -gpu guest -feature -Vulkan > "$out/cells/$label-$orientation.emulator.log" 2>&1 &
   local pid=$!
   timeout 300 adb -s "$serial" wait-for-device || { echo "emulator did not appear" >> "$log"; kill "$pid"; return 1; }
   local waited=0
