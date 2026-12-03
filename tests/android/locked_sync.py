@@ -239,6 +239,14 @@ def idle(target, page, stack, path, token):
     until("no CPU lock once idle", lambda: not transfer_wake_lock(target.adb("shell", "dumpsys", "power")), 30)
     # Removed from recent apps, the idle engine goes; the editor and its draft come back on the next start.
     wake(target)
+    # Waking shows the page, and the page asks the computer for a sync: let that work end first, so that it is
+    # the idle engine that leaves (the card stays away for five seconds in a row).
+    quiet = time.monotonic() + 120
+    calm = 0
+    while calm < 5:
+        calm = calm + 1 if released(target) else 0
+        assert time.monotonic() < quiet, "the sync asked on waking did not end"
+        time.sleep(1)
     from acceptance import leave_recents
     leave_recents(target)
     sleep_screen(target)

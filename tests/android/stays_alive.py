@@ -52,17 +52,10 @@ def come_back(target, stack):
 
 
 def remove_from_recents(target):
-    target.adb("shell", "input", "keyevent", "KEYCODE_APP_SWITCH")
-    time.sleep(2)
-    size = re.findall(r"(\d+)x(\d+)", target.adb("shell", "wm", "size"))[-1]
-    width, height = int(size[0]), int(size[1])
-    # The rotation the test chose swaps the logical width and height of the screen.
-    if target.adb("shell", "settings", "get", "system", "user_rotation") in ("1", "3"):
-        width, height = height, width
-    x, y = str(width // 2), str(height // 2)
-    target.adb("shell", "input", "swipe", x, y, x, str(height // 20), "250")
-    time.sleep(2)
-    target.adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    """Out of recent apps by the task's id, which Android records as a swipe does ("remove task"): a swipe on the
+    recent-apps screen takes whichever card is in the middle, and on the tablet it missed."""
+    from acceptance import leave_recents
+    leave_recents(target)
 
 
 def run(target, page, stack, away_minutes=10):
