@@ -51,6 +51,31 @@ def come_back(target, stack):
     return target.page(stack)
 
 
+def close_from_card(target):
+    """Tap the card's Close Parseh. On a phone held sideways the shade can clip the card's buttons: scroll it and
+    look again. The shade is closed afterwards in any case, so that the next check's Back reaches Parseh."""
+    try:
+        for attempt in range(4):
+            target.adb("shell", "cmd", "statusbar", "expand-notifications")
+            try:
+                x, y = map(str, find_control(target, "Close Parseh", timeout=6))
+            except AssertionError:
+                if attempt == 3:
+                    raise
+                size = re.findall(r"(\d+)x(\d+)", target.adb("shell", "wm", "size"))[-1]
+                width, height = int(size[0]), int(size[1])
+                # The rotation the test chose swaps the logical width and height of the screen.
+                if target.adb("shell", "settings", "get", "system", "user_rotation") in ("1", "3"):
+                    width, height = height, width
+                middle = str(width // 2)
+                target.adb("shell", "input", "swipe", middle, str(height * 3 // 4), middle, str(height // 2), "600")
+                continue
+            target.adb("shell", "input", "tap", x, y)
+            return
+    finally:
+        target.adb("shell", "cmd", "statusbar", "collapse")
+
+
 def remove_from_recents(target):
     """Out of recent apps by the task's id, which Android records as a swipe does ("remove task"): a swipe on the
     recent-apps screen takes whichever card is in the middle, and on the tablet it missed."""
@@ -146,9 +171,7 @@ def run(target, page, stack, away_minutes=10):
     target.open()
     page = target.page(stack)
     until("Parseh kept again", lambda: kept(target), 60)
-    target.adb("shell", "cmd", "statusbar", "expand-notifications")
-    tap(target, "Close Parseh")
-    target.adb("shell", "cmd", "statusbar", "collapse")
+    close_from_card(target)
     until("the engine to end from the card", lambda: not pid(target, ENGINE), 30)
     assert "io.parseh.app/.MainActivity" not in target.adb("shell", "dumpsys", "activity", "recents"), \
         "the task stayed in recent apps after Close"
