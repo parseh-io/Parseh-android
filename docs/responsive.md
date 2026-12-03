@@ -35,16 +35,15 @@ Parseh runs its tools inside the engine in the app mode, a reader's build among 
 - The process is bound with the engine's importance and runs builds at background priority. It stays between the builds of one import and ends a minute after the last one, freeing its memory.
 - A timeout stops the process, and the next build starts a fresh one.
 
-Until Parseh calls it itself, a debug build routes `inproc.run_python` there from outside when `no_backup/measure/build-process` exists (`android_measure.route_builds`).
+Measured on the slowed emulator, while a 300-chapter Persian book was imported. Its reader's build (`tex2html.py`) took 56–62 s. The middle column is a0.7.4; the right-hand ones send the build to `:build`, first from a test hook on a0.7.4, then by Parseh a0.7.5 itself, whose long work runs at nice 19 in the app mode.
 
-Measured on the slowed emulator, while a 300-chapter Persian book was imported. Its reader's build (`tex2html.py`) took 56–62 s.
-
-| | Build in the engine (today) | Build in `:build` |
-|---|---|---|
-| Tap, back or home during the import | median 1.39 s, worst 3.0 s | median 0.61–0.75 s, worst 1.5–1.6 s |
-| Engine memory (PSS) | 150 MiB → 1,056 MiB during the build | 150–197 MiB |
-| `:build` memory (PSS) | — | 57–71 MiB idle, up to 1.0–1.2 GB during this build |
-| `:build` start, first build | — | 0.5 s for the process, then 1.2 s for its Python |
-| `:build` a minute after the build | — | gone |
+| | Build in the engine (a0.7.4) | `:build`, test hook (a0.7.4) | `:build`, Parseh a0.7.5 |
+|---|---|---|---|
+| Import of the book | — | 89 s | 85 s |
+| Tap, back or home during the import | median 1.39 s, worst 3.0 s | median 0.61–0.75 s, worst 1.5–1.6 s | median 0.80 s, worst 1.40 s |
+| Engine memory (PSS) | 150 MiB → 1,056 MiB during the build | 150–197 MiB | 149–193 MiB |
+| `:build` memory (PSS) | — | 57–71 MiB idle, up to 1.0–1.2 GB during this build | up to 934 MiB |
+| `:build` start, first build | — | 0.5 s for the process, then 1.2 s for its Python | not measured again |
+| `:build` a minute after the build | — | gone | gone |
 
 The page's first byte stays at 0.2–0.6 s during the build. What remains of the wait is the page's own drawing, which shares the device's two cores with the build.
