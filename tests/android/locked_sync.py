@@ -423,11 +423,32 @@ def hourly_clock(target):
             target.adb("shell", "settings", "put", "global", "auto_time", auto)
 
 
+def removed_at_once(target, leave_recents):
+    """Parseh opened and taken out of recent apps before it is ready, until Android ends it as "remove task"."""
+    def removals():
+        dump = target.adb("shell", "dumpsys", "activity", "exit-info", APP)
+        return len(re.findall("process=" + re.escape(APP) + r" reason=10 \(USER REQUESTED\) subreason=22", dump))
+    before = removals()
+    for _ in range(5):
+        target.adb("shell", "am", "start", "-n", APP + "/.MainActivity")
+        time.sleep(1.5)
+        leave_recents(target)
+        try:
+            until("Android to end Parseh as removed from recent apps", lambda: removals() > before, 10)
+            return
+        except AssertionError:
+            continue
+    raise AssertionError("Android never ended Parseh as removed from recent apps")
+
+
 def worker(target, page, host, denied, force_timeout):
     assert page.js("ParsehApp.setBackgroundSync('hourly-any')") == "hourly-any"
     # The hourly worker is for when Parseh is not open: out of recent apps (build 4 keeps it while it is there).
     from acceptance import leave_recents
     leave_recents(target)
+    # A person may also open Parseh and swipe it away at once: Android then ends its process as "remove task",
+    # which WorkManager would take for a force stop, stopping the next hourly run (ParsehApplication).
+    removed_at_once(target, leave_recents)
     sleep_screen(target)
     until("idle process stopped before hourly run", lambda: not engine(target), 150)
     size = 40 * MIB
