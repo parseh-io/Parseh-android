@@ -11,6 +11,7 @@ import struct
 import subprocess
 import time
 import wave
+from urllib.parse import quote
 
 from acceptance import APP, document, pair_partner, start_partner, until
 from bridge_acceptance import tap
@@ -551,6 +552,69 @@ def worker(target, page, host, denied, force_timeout):
     wake(target)
 
 
+def tasks_on_device(target):
+    """Parseh's task records (a0.7.5 lib/tasks.py), read from the device's store."""
+    listing = target.adb("shell", "run-as", APP, "sh", "-c",
+                         shlex.quote(f"for f in {STORE}config/tasks/*.json; do cat \"$f\"; echo; done"), check=False)
+    found = []
+    for line in listing.splitlines():
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            pass
+    return found
+
+
+def boot_resume(target, page, host, peer, port):
+    """A film being fetched when the device restarts: Parseh goes on with it after the restart, the app unopened."""
+    size = 16 * MIB
+    page.api("/m/holds/api/light", {"kinds": {"video": True}})
+    name = "boot-resume"
+    files, sha = host.seed("film", name, size, 4.5)
+    owner = "video:english/" + name
+    path = "/m/holds/api/unit?owner=" + quote(owner)
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    until("film held without its heavy file", lambda: any(
+        f["inner"] == "media.mp4" and not f["here"] for f in page.api(path).get("files", [])), 150)
+    until("inventory sync to become idle", lambda: released(target), 80)
+    page.api("/m/holds/api/fetch-files", {"unit": owner, "inners": ["media.mp4"]})
+    until("fetch to move real bytes", lambda: len(host.chunks({sha})) >= 2, 120)
+    pending = page.api("/__work/pending")
+    assert pending["pending"] >= 1, pending
+
+    def noted():
+        text = target.adb("shell", "run-as", APP, "cat", "no_backup/resume.json", check=False)
+        try:
+            return json.loads(text).get("pending", 0) >= 1
+        except ValueError:
+            return False
+    until("the shell to note the work that waits", noted, 30)
+    before = len(host.chunks({sha}))
+    assert device_files(target, files) != files
+    print(f"Restarting the device with {before} chunks fetched; Parseh says {pending}", flush=True)
+    adb = ["adb", "-s", target.serial]
+    subprocess.run(adb + ["reboot"], check=True, timeout=120)
+    subprocess.run(adb + ["wait-for-device"], check=True, timeout=600)
+    until("adb reverse after the restart", lambda: subprocess.run(
+        adb + ["reverse", f"tcp:{port}", f"tcp:{port}"], capture_output=True, timeout=30).returncode == 0, 120)
+    until("device booted", lambda: target.adb("shell", "getprop", "sys.boot_completed", check=False) == "1", 600)
+    start = time.monotonic()
+    until("Parseh to start by itself after the restart", lambda: engine(target), 300)
+    started = time.monotonic() - start
+    until("the film fetched after the restart, the app unopened", lambda: device_files(target, files) == files, 400)
+    done = time.monotonic() - start
+    rows = host.chunks({sha})
+    assert len(rows) > before, rows
+    activities = target.adb("shell", "dumpsys", "activity", "activities")
+    assert APP + "/.MainActivity" not in activities, "the app was opened"
+    records = tasks_on_device(target)
+    print("task records:", [{k: t.get(k) for k in ("id", "kind", "state", "resumed", "line")} for t in records],
+          flush=True)
+    assert any(t.get("resumed") and t.get("state") == "done" for t in records), records
+    print(f"PASS: restarted during a fetch at {before} of {size // MIB} chunks; Parseh started {started:.0f}s after "
+          f"boot, unopened, and finished the film {done:.0f}s after boot", flush=True)
+
+
 def run(target, page, stack, apk, root, denied, cases=None, force_timeout=False):
     cases = cases or ("first", "directions", "recovery", "idle", "hourly")
     stack.callback(wake, target)
@@ -589,6 +653,9 @@ def run(target, page, stack, apk, root, denied, cases=None, force_timeout=False)
             target.adb("shell", "dumpsys", "battery", "reset")
     else:
         peer = pair_partner(target, page, stack, port, api)
+    if "boot" in cases:
+        boot_resume(target, page, host, peer, port)
+        return
     if "directions" in cases:
         from transfer_directions import run as directions
         directions(target, page, host, peer, denied)

@@ -417,7 +417,7 @@ def run():
     parser.add_argument("--fixture-checkout", type=Path, default=Path("../Parseh"),
                         help="upstream checkout containing its app acceptance fixture generator")
     parser.add_argument("--import-kind", choices=["book", "document", "deck", "film", "channel"])
-    parser.add_argument("--lock-case", choices=["visible", "first", "directions", "recovery", "idle", "hourly"], nargs="+",
+    parser.add_argument("--lock-case", choices=["visible", "first", "directions", "recovery", "idle", "hourly", "boot"], nargs="+",
                         help="run selected screen-lock checks with --only locked-sync")
     parser.add_argument("--timeout-worker", action="store_true",
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
