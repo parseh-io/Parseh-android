@@ -149,6 +149,9 @@ def run(target, page, stack):
     target.adb("shell", "input", "keyevent", "BACK")
     assert answer(page) is None
     print("PASS: QR camera opened and cancellation resolved to null", flush=True)
+    # The page's file chooser opens only from a visible page: wait until Parseh is back in front of the scanner.
+    until("WebView resumed after the scanner", lambda: top_activity(target, ".MainActivity") and
+          page.js("!document.hidden"))
 
     # Android's camera app writes the picture through a temporary FileProvider URI.
     launch(page, "ParsehApp.pickFile('image/*', false, 'environment').then(async ([f]) => "
