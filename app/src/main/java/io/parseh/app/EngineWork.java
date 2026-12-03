@@ -397,6 +397,8 @@ final class EngineWork {
         if (valid) {
             if (result != null) {
                 lastConfirmed = SystemClock.elapsedRealtime();
+                // Work that begins is noted at once: if the device dies during it, the note is what resumes it.
+                if (active == null) recordPending();
                 active = result;
                 main.removeCallbacks(releaseStarted);
                 if (foreground) refresh();
