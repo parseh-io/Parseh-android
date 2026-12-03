@@ -148,11 +148,21 @@ From a0.7.5, Parseh saves the work it can resume:
 
 When the engine starts, Parseh goes on with this work, and `/__work` lists it with `resumed: true`. The shell keeps its foreground service for it as for any other work. Parseh answers `/__ready` before its recovery has begun, so the shell waits for the first long-poll answer before it treats the engine as idle.
 
-The engine asks `GET /__work/pending` (`{"pending", "needs_unmetered"}`) when it is ready and whenever a piece of work ends. It keeps the answer in `no_backup/resume.json`. Two things then start Parseh again:
+The engine asks `GET /__work/pending` (`{"pending", "needs_unmetered"}`) when it is ready, when work begins and whenever a piece of work ends. It keeps the answer in `no_backup/resume.json`. Two things then start Parseh again:
 - **After a restart:** `BootReceiver` schedules a one-off WorkManager job (`ResumeWorker`) when that file says work waits. The job needs any network, or Wi-Fi only when every waiting task needs Wi-Fi. Since Android 15 a boot receiver may not start a data-sync foreground service, so the job may begin a little after the restart. It holds the engine while the resumed work runs, up to nine minutes. What is still left gets another such job.
 - **The hourly sync:** it asks the same question when it ends, and schedules that job if work still waits.
 
 The engine also tells Parseh whether the network is metered: `POST /__network` with `{"metered": …}`, at start and on every change of Android's default network. Parseh uses it for its setting "Resume large downloads on mobile data". A Parseh before a0.7.5 has neither door; its 404 counts as nothing pending, and the network report is ignored. [Resume](../app/src/main/java/io/parseh/app/Resume.java)
+
+Checked on Android 16 with a0.7.5: the device restarted while a film was being fetched (2 of 16 MiB). Parseh started 7–8 s after boot without being opened, and the film was whole 76–77 s after boot; Parseh's record of the fetch says `resumed: true` (`--lock-case boot`).
+
+### Removed from recent apps is not a force stop
+
+When Parseh is taken out of recent apps before its engine is ready, Android ends its process with an exit "requested by the user" whose description ends in "remove task". WorkManager takes any such exit for a force stop: at its next start it reschedules every job. It stopped the hourly job that had just started the process, ran the sync with no job holding the process, and Android killed the process within 15–40 s ("excessive binder traffic during cached"), the sync with it.
+
+[ParsehApplication](../app/src/main/java/io/parseh/app/ParsehApplication.java) starts WorkManager itself. Before WorkManager opens, it reads the exits since WorkManager's last force-stop check (`last_force_stop_ms` in `no_backup/androidx.work.workdb`). When every exit requested by the user is a removal from recent apps, it moves that time past them. A real force stop, which does cancel the jobs, is left for WorkManager to see. WorkManager's scheduler inside the process is off too, so work runs only as Android's jobs.
+
+The hourly check opens Parseh and removes it at once before its hourly run, until Android records a "remove task" exit. Without this change the transfer was lost after 30.5 s; with it, the 40 MiB transfer finished after 683 s with the screen off.
 
 ### Idle cost, one hour in recent apps
 
