@@ -20,6 +20,8 @@ if [[ "${TIMEOUT_WORKER:-false}" == true ]]; then
     locked+=(--timeout-worker)
 fi
 "${suite[@]}" --only locked-sync "${locked[@]}" || result=1
+# A fetch cut by a restart of the device goes on by itself, the app unopened (Parseh a0.7.5).
+"${suite[@]}" --only locked-sync --lock-case boot "${permissions[@]}" || result=1
 "${suite[@]}" "${permissions[@]}" || result=1
 # Ten minutes in another app, killed processes and a renderer crash: Parseh comes back on the same page.
 "${suite[@]}" --only stays-alive || result=1
