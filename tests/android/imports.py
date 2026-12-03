@@ -115,17 +115,9 @@ def run(target, page, stack, tmp, checkout, only=None):
         assert any(d for d in page.api("/exercises/api/decks")["decks"] if d["name"] == "Travel words")
         page.goto(href)
         click("#ad-add")
-        # The tile's form opens once the sheet has settled; a click while it moves in is taken by nothing.
-        form = "!!document.querySelector('.exa-sheet.dk-in .ex-author-field')"
-        for _ in range(5):
-            click('.exa-tile[data-type="flashcard:vocab"]')
-            try:
-                until("the vocabulary exercise's form", lambda: page.js(form), 6)
-                break
-            except AssertionError:
-                continue
-        else:
-            until("the vocabulary exercise's form", lambda: page.js(form), 6)
+        # Parseh a0.7.5 takes a tap on the sheet while it slides in: one click opens the form.
+        click('.exa-tile[data-type="flashcard:vocab"]')
+        until("the vocabulary exercise's form", lambda: page.js("!!document.querySelector('.exa-sheet.dk-in .ex-author-field')"), 6)
         for label, value in [("Word or expression", "lantern"), ("Meaning", "a light in a case")]:
             page.js("""(() => {
                 const label = [...document.querySelectorAll('.exa-sheet.dk-in .ex-author-field')]
