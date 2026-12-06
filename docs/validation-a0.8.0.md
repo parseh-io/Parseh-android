@@ -1,8 +1,23 @@
 # Android validation for a0.8.0 (5)
 
-**Provisional pass on 6 December 2026.** The published pin and the final check are pending. The local tag `android-a0.8.0-5` identifies Android commit `d0c32409682b3962c8f51489e51f20a7cab8617f`. The checkout build and the supplied zip both gave Parseh commit `8d0a4be740eea22606745f65a1390aeffa942722`, 1,344 files and SHA-256 `ee98ecbdc50e0f052cc66c5cac4d50ae7a6d16e52f740f7b71ef392b2e9565d7`. The embedded manifest matched the separately supplied one. The wheelhouse stayed at wheels-cp312-1. PyArrow serves the computer's optional corpus import.
+Build 5 pins the published Parseh a0.8.0: release commit `bf395e7c50134d9983fe48e78a253702c918c6a9`, zip SHA-256 `ae8339386dddcb9c12e7d392cd43b483d0a6f24b6c2ab43cfcac1e3a52c89ebc`, matching GitHub's sidecar and `parseh.lock`. The local tag `android-a0.8.0-5` identifies Android commit `e2fd467d80a2363a48bed362653ad60f5062944f`. The wheelhouse stayed at wheels-cp312-1. Development ran first on a provisional archive of Parseh commit `8d0a4be7`; between it and the release only two of Parseh's test files, its docs and its guide changed.
 
-## Release check
+## Final release check
+
+On 6 December 2026, `tools/release-check.sh android-a0.8.0-5` ran against the published pin, with `PARSEH_CHECK_PORTS="5620 5622"`, from 13:19 to 14:55 UTC. Every check passed on the first attempt; `record.json` names the commit and the unsigned APK.
+
+| Item | Result |
+|---|---|
+| Unsigned release APK | SHA-256 `a3a31cc666a673d88fe92a87bc128e55e3b0850a81513e9400b985fd92c515ca` |
+| Host checks | Unit tests, interrupted private-tree update, payload against the release checksum, 16 KB zip and ELF alignment, release identity: pass |
+| Pixel 7 upright | Pass |
+| Pixel Tablet upright | Pass |
+| Pixel Tablet sideways | Pass |
+| Pixel 7 sideways | Pass |
+
+## The provisional pass
+
+### Release check
 
 [Provisional command](releasing.md#check-an-unpublished-archive) with ports 5620 and 5622. The passing record is `build/release-check/provisional-android-a0.8.0-5/record.json`, finished at 08:32:07 UTC. It cannot qualify an APK for owner signing.
 
@@ -42,4 +57,4 @@ The unresponsive Books tap reported on a0.7.5 did not recur. An earlier developm
 - During setup, adb could finish sending the synthetic shelf before extraction finished. The test now waits for the remote tar exit and checks the counts. It waits for Android to persist the hub before force-stopping.
 - An earlier rehearsal at `d6e7383` failed both upright upload lock assertions and timed out starting the disposable partners during heavy host disk stalls. The next tag added chunk timing to the failure report. The full rerun used private memory-backed directories under `~/.cache/parseh-android-a080` for temporary data and AVDs, with unchanged lock and timing checks.
 - On the sideways phone adb disconnected 352 ms after the upload request, breaking the reverse connection. The reboot check accounted for a separate, expected disconnect. Only that phone cell needed `--retry --provisional`. Its original logs remain in `cells/attempt-1/`.
-- No confirmed Parseh defect or Android runtime workaround. No release key was used. Still unverified are the published a0.8.0 archive, the final release variant and its reproducibility on GitHub, the owner's ARM64 phone, signed in-place upgrade and a real computer over Wi-Fi. Follow the [release procedure](releasing.md) after pinning and repeating the full check.
+- No confirmed Parseh defect or Android runtime workaround. No release key was used. The final check above covers the published archive and the release variant. Still unverified are the build's reproducibility on GitHub (the signing script compares it), the owner's ARM64 phone, a signed in-place upgrade and a real computer over Wi-Fi.
