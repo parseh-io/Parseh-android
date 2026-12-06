@@ -16,7 +16,7 @@ The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. It targets 64-b
 
 Use the checkout that contains the app-mode contract. Its own `lib/release.py` selects what goes into the payload. The Android build includes tracked working-tree edits through a disposable checkout. Stage a newly created Parseh source file to include it. Development outputs stay under the Android build directories. The source checkout and the owner's installed data stay out of the APK apart from files selected by Parseh's own release builder.
 
-The release build verifies the published Parseh archive against its published checksum and the digest in [parseh.lock](parseh.lock). For build 5 development on a0.8.0, use the [provisional check](docs/releasing.md#check-an-unpublished-archive) until the published pin is available. Tagging an Android version prepares a candidate. The owner signs it locally and can install it on a phone before publishing the same APK in a separate step. [Release procedure](docs/releasing.md)
+The release build verifies the published Parseh archive against its published checksum and the digest in [parseh.lock](parseh.lock). Build 5 pins Parseh a0.8.0. Before an upstream version is published, use the [provisional check](docs/releasing.md#check-an-unpublished-archive). Tagging an Android version prepares a candidate. The owner signs it locally and can install it on a phone before publishing the same APK in a separate step. [Release procedure](docs/releasing.md)
 
 ## Running on Android
 
