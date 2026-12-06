@@ -6,8 +6,17 @@ set -Eeuo pipefail
 # --retry keeps the checked build and reruns only the device cells that have not passed.
 retry=false
 if [[ "${1:-}" == --retry ]]; then retry=true; shift; fi
+variant=release
+if [[ ${1:-} == --provisional && $# == 5 ]]; then
+  variant=provisional
+  archive=$(realpath "$2")
+  sha=$3
+  fixtures=$(realpath "$4")
+  [[ $sha =~ ^[0-9a-f]{64}$ && $(sha256sum "$archive" | cut -d' ' -f1) == "$sha" ]]
+  shift 4
+fi
 if [[ $# != 1 ]]; then
-  echo 'Usage: tools/release-check.sh [--retry] android-aX.Y.Z-BUILD' >&2
+  echo 'Usage: tools/release-check.sh [--retry] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
   exit 2
 fi
 tag=$1
@@ -42,15 +51,20 @@ done
 
 cache="$root/build/release-check"
 out="$cache/$tag"
-unsigned="$out/app-release-unsigned.apk"
+if [[ $variant == provisional ]]; then out="$cache/provisional-$tag"; fi
+unsigned="$out/app-$variant-unsigned.apk"
 app="$out/app-debug.apk"
 sender="$out/sender-debug.apk"
 if [[ $retry == true ]]; then
+  if [[ $variant == release ]]; then sha=$(jq -er .sha256 "$out/source/parseh.lock"); fi
   jq -e --arg commit "$commit" '.commit == $commit' "$out/host.json" >/dev/null 2>&1 &&
     [[ "$(sha256sum "$unsigned" | cut -d' ' -f1)" == "$(jq -r .unsigned_sha256 "$out/host.json")" ]] || {
     echo "Nothing to retry: run tools/release-check.sh $tag first." >&2
     exit 1
   }
+  if [[ $variant == provisional ]]; then
+    [[ $(sha256sum "$out/parseh.zip" | cut -d' ' -f1) == "$sha" ]]
+  fi
   rm -f "$out/record.json"
 else
   rm -rf -- "$out"
@@ -80,15 +94,20 @@ if [[ ! -s "$wheels/wheelhouse/models/spacy_ontonotes.zip" ]]; then
 fi
 gradle_args=(--no-daemon "-PandroidWheels=$wheels/wheelhouse")
 if [[ -n "${PARSEH_BUILD_PYTHON:-}" ]]; then gradle_args+=("-PbuildPython=$PARSEH_BUILD_PYTHON"); fi
-note "Building release, debug and share-sender APKs"
+if [[ $variant == provisional ]]; then
+  gradle_args+=("-PparsehArchive=$archive" "-PparsehSha256=$sha")
+else
+  sha=$(jq -er .sha256 "$out/source/parseh.lock")
+fi
+note "Building $variant, debug and share-sender APKs"
 (cd "$out/source" && SOURCE_DATE_EPOCH=0 PYTHONHASHSEED=0 ./gradlew "${gradle_args[@]}" \
-  :app:assembleRelease :app:assembleDebug :tests:sender:assembleDebug) > "$out/build.log" 2>&1 || {
+  ":app:assemble${variant^}" :app:assembleDebug :tests:sender:assembleDebug) > "$out/build.log" 2>&1 || {
   note "FAIL: build (see $out/build.log)"; exit 1; }
-cp "$out/source/app/build/outputs/apk/release/app-release-unsigned.apk" "$unsigned"
+cp "$out/source/app/build/outputs/apk/$variant/app-$variant-unsigned.apk" "$unsigned"
 cp "$out/source/app/build/outputs/apk/debug/app-debug.apk" "$app"
 cp "$out/source/tests/sender/build/outputs/apk/debug/sender-debug.apk" "$sender"
 unsigned_sha=$(sha256sum "$unsigned" | cut -d' ' -f1)
-note "Unsigned release APK $unsigned_sha"
+note "Unsigned $variant APK $unsigned_sha"
 
 # 2. Host checks.
 host() {
@@ -97,18 +116,28 @@ host() {
 }
 host "unit tests" python3 -B -m unittest discover -s tests
 host "interrupted private-tree update" python3 -B tests/android/storage_update.py "$app"
-host "payload matches parseh.lock" bash -c \
-  "test \"\$(unzip -p '$unsigned' assets/parseh.zip | sha256sum | cut -d' ' -f1)\" = \"\$(jq -r .sha256 parseh.lock)\""
+host "payload matches $variant checksum" bash -c \
+  "test \"\$(unzip -p '$unsigned' assets/parseh.zip | sha256sum | cut -d' ' -f1)\" = \"$sha\""
 host "16 KB zip alignment" "$tools/zipalign" -c -P 16 4 "$unsigned"
 host "16 KB ELF alignment" python3 -B tools/native_alignment.py "$unsigned"
-host "release identity" python3 tools/release_apk.py "$tag" "$unsigned"
+if [[ $variant == provisional ]]; then
+  host "provisional identity" python3 -c 'from tools.release_apk import check_identity; import sys; check_identity(*sys.argv[1:])' \
+    "$unsigned" "$tag" "$(basename "$archive" .zip | cut -d- -f2)" "$sha"
+else
+  host "release identity" python3 tools/release_apk.py "$tag" "$unsigned"
+fi
 
 # 3. The computer side of the device suites: Parseh's own fixtures at the pinned commit, and its job tools.
 upstream_commit=$(unzip -p "$unsigned" assets/parseh.zip > "$out/parseh.zip" && unzip -p "$out/parseh.zip" '*/.parseh-release.json' | jq -er .commit)
 [[ "$upstream_commit" =~ ^[0-9a-f]{40}$ ]]
 # A git fetch, not GitHub's tarball: the tarball leaves out tests/, which Parseh marks export-ignore.
 git init -q "$out/upstream"
-git -C "$out/upstream" fetch -q --depth 1 https://github.com/parseh-io/Parseh.git "$upstream_commit"
+if [[ $variant == provisional ]]; then
+  [[ $(git -C "$fixtures" rev-parse HEAD) == "$upstream_commit" ]]
+  git -C "$out/upstream" fetch -q --depth 1 "$fixtures" HEAD
+else
+  git -C "$out/upstream" fetch -q --depth 1 https://github.com/parseh-io/Parseh.git "$upstream_commit"
+fi
 git -C "$out/upstream" checkout -q --detach FETCH_HEAD
 test -f "$out/upstream/tests/app_add_fixtures.py"
 jq -n --arg commit "$commit" --arg unsigned "$unsigned_sha" '{commit: $commit, unsigned_sha256: $unsigned}' > "$out/host.json"
@@ -202,7 +231,7 @@ if (( result )); then
   note "FAIL: release check of $tag"
   exit 1
 fi
-jq -n --arg tag "$tag" --arg commit "$commit" --arg unsigned "$unsigned_sha" \
+jq -n --arg variant "$variant" --arg payload "$sha" --arg tag "$tag" --arg commit "$commit" --arg unsigned "$unsigned_sha" \
   --arg debug "$(sha256sum "$app" | cut -d' ' -f1)" --arg finished "$(date -u +%FT%TZ)" \
-  '{tag: $tag, commit: $commit, unsigned_sha256: $unsigned, debug_sha256: $debug, finished: $finished, result: "pass"}' > "$out/record.json"
+  '{variant: $variant, payload_sha256: $payload, tag: $tag, commit: $commit, unsigned_sha256: $unsigned, debug_sha256: $debug, finished: $finished, result: "pass"}' > "$out/record.json"
 note "PASS: release check of $tag. Unsigned SHA-256 $unsigned_sha"

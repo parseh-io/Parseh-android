@@ -56,13 +56,22 @@ def checkout_payload(checkout, temp, output, version):
     (temp / "dist" / f"parseh-{version}.zip").replace(output)
 
 
-def prepare(variant, checkout, output, lockfile=LOCK):
+def prepare(variant, checkout, output, lockfile=LOCK, *, archive=None, sha256=None):
     lock = json.loads(lockfile.read_text())
     version = lock["version"]
     if not re.fullmatch(r"a\d+\.\d+\.\d+", version):
         raise ValueError("Invalid Parseh release version")
     if variant == "release" and checkout is not None:
         raise ValueError("A release build refuses a local Parseh checkout")
+    if archive is not None or sha256 is not None:
+        if variant != "debug" or checkout is not None:
+            raise ValueError("Local archives are for development only, without --checkout")
+        if archive is None or not re.fullmatch(r"[0-9a-f]{64}", sha256 or ""):
+            raise ValueError("Supply both --archive and --sha256")
+        match = re.fullmatch(r"parseh-(a\d+\.\d+\.\d+)\.zip", archive.name)
+        if not match:
+            raise ValueError("Expected parseh-aX.Y.Z.zip")
+        version = match[1]
     output = output.resolve()
     if checkout is not None:
         checkout = checkout.resolve(strict=True)
@@ -76,7 +85,12 @@ def prepare(variant, checkout, output, lockfile=LOCK):
     with tempfile.TemporaryDirectory(prefix="parseh-stage-", dir=output.parent) as directory:
         temp = Path(directory)
         staged = temp / "payload.zip"
-        if checkout is None:
+        if archive is not None:
+            shutil.copyfile(archive, staged)
+            with staged.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != sha256:
+                    raise ValueError("Local archive disagrees with --sha256")
+        elif checkout is None:
             release(lock, staged)
         else:
             checkout_payload(checkout, temp, staged, version)
@@ -94,13 +108,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=("debug", "release"), required=True)
     parser.add_argument("--checkout", type=Path)
+    parser.add_argument("--archive", type=Path, help="development only: parseh-aX.Y.Z.zip")
+    parser.add_argument("--sha256", help="expected SHA-256 of --archive")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resources", type=Path, help="generate Android launcher resources from that archive")
     args = parser.parse_args()
     try:
         if args.checkout and args.resources and args.resources.resolve().is_relative_to(args.checkout.resolve()):
             raise ValueError("Generated resources must be outside the Parseh checkout")
-        version = prepare(args.variant, args.checkout, args.output)
+        version = prepare(args.variant, args.checkout, args.output, archive=args.archive, sha256=args.sha256)
         if args.resources:
             with zipfile.ZipFile(args.output) as z:
                 for asset, dest in [("parseh-192.png", "mipmap-nodpi/parseh.png"),

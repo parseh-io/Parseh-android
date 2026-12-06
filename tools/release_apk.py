@@ -26,17 +26,21 @@ def sdk(tool, *args):
 
 def check_unsigned(apk, tag):
     lock = json.loads((ROOT / "parseh.lock").read_text())
-    match = re.fullmatch("android-" + re.escape(lock["version"]) + r"-([1-9][0-9]*)", tag)
+    check_identity(apk, tag, lock["version"], lock["sha256"])
+
+
+def check_identity(apk, tag, upstream, sha256):
+    match = re.fullmatch("android-" + re.escape(upstream) + r"-([1-9][0-9]*)", tag)
     if not match:
         raise ValueError("The tag must match the Parseh lock and Android build number.")
     version = match[1]
-    identity = f"package: name='io.parseh.app' versionCode='{version}' versionName='{lock['version']} ({version})'"
+    identity = f"package: name='io.parseh.app' versionCode='{version}' versionName='{upstream} ({version})'"
     manifest = sdk("aapt", "dump", "badging", apk).splitlines()
     if not manifest[0].startswith(identity + " ") or "application-debuggable" in manifest:
         raise ValueError("The candidate must carry the tagged release identity and build type.")
     sdk("zipalign", "-c", "-P", "16", "4", apk)
     with zipfile.ZipFile(apk) as archive, archive.open("assets/parseh.zip") as payload:
-        if digest(payload) != lock["sha256"]:
+        if digest(payload) != sha256:
             raise ValueError("The APK contains a different Parseh payload.")
 
 

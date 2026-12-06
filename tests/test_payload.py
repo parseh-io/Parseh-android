@@ -46,6 +46,21 @@ class PayloadTests(unittest.TestCase):
         with patch.object(payload, "urlopen", side_effect=lambda url, timeout: io.BytesIO(responses[url])):
             payload.prepare("release", None, self.output, self.lock)
 
+    def test_local_archive_only_for_development(self):
+        archive = self.root / FILENAME
+        archive.write_bytes(self.archive)
+        self.lock.write_text(json.dumps({"version": "a0.7.0"}))
+        def stage(variant="debug", path=archive, digest=self.digest, checkout=None):
+            return payload.prepare(variant, checkout, self.output, self.lock, archive=path, sha256=digest)
+        with patch.object(payload, "urlopen") as network:
+            self.assertEqual(stage(), VERSION)
+            for args in [("release",), ("debug", archive, "0" * 64), ("debug", None),
+                         ("debug", archive, None), ("debug", archive, self.digest, self.root)]:
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    stage(*args)
+            network.assert_not_called()
+        self.assertEqual(self.output.read_bytes(), self.archive)
+
     def test_download_preserves_the_exact_verified_zip(self):
         self.stage_download(self.archive, f"{self.digest}  {FILENAME}\n")
         self.assertEqual(self.output.read_bytes(), self.archive)
