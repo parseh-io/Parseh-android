@@ -101,18 +101,21 @@ class Page:
         self.socket = socket
         self.counter = 0
 
-    def js(self, expression):
+    def cdp(self, method, **params):
         self.counter += 1
-        self.socket.send(json.dumps({"id": self.counter, "method": "Runtime.evaluate",
-                                    "params": {"expression": expression, "returnByValue": True,
-                                               "awaitPromise": True, "userGesture": True}}))
+        self.socket.send(json.dumps({"id": self.counter, "method": method, "params": params}))
         while True:
             out = json.loads(self.socket.recv(timeout=40))
             if out.get("id") == self.counter:
                 break
         if "error" in out or "exceptionDetails" in out["result"]:
             raise RuntimeError(str(out)[:1200])
-        return out["result"]["result"].get("value")
+        return out["result"]
+
+    def js(self, expression):
+        result = self.cdp("Runtime.evaluate", expression=expression, returnByValue=True,
+                          awaitPromise=True, userGesture=True)
+        return result["result"].get("value")
 
     def goto(self, path, destination=None):
         destination = destination or path
@@ -128,8 +131,10 @@ class Page:
         until(path, arrived)
 
     def assert_mobile(self):
+        from words_device import one_bar
         assert self.js("document.documentElement.dataset.app === 'android' && !!document.title && "
                        "document.title !== 'Not on this device'"), self.js("[location.pathname, document.title]")
+        one_bar(self)
 
     def api(self, path, body=None, method=None, expected=None):
         options = {"method": method or ("POST" if body is not None else "GET")}
@@ -421,7 +426,8 @@ def run():
                         help="run selected screen-lock checks with --only locked-sync")
     parser.add_argument("--timeout-worker", action="store_true",
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
-    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive", "answers", "work-cards"])
+    parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive", "answers", "work-cards",
+                                        "words-device", "sync-device", "launch-device"])
     parser.add_argument("--away-minutes", type=float, default=10,
                         help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
@@ -469,6 +475,15 @@ def run():
         assert page.js("ParsehApp.setBackgroundSync('open-only').then(v => v === 'open-only')")
         token = uuid.uuid4().hex[:8]
         doc = None
+        if args.only == "words-device":
+            from words_device import run as words
+            return words(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
+        if args.only == "sync-device":
+            from sync_device import run as sync
+            return sync(target, page, stack, args.app, tmp)
+        if args.only == "launch-device":
+            from launch_device import run as launch
+            return launch(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
         if args.only == "responsive":
             from responsive import check as responsive
             responsive(target, page, stack, args.app, tmp)
@@ -491,7 +506,14 @@ def run():
                         args.timeout_worker)
             return
         if args.only in (None, "shell"):
-            for path in ("/", "/m/books/", "/m/videos/", "/studio/", "/studio/prompt", "/exercises/", "/later/",
+            from words_device import one_bar
+            # A development archive can be newer than parseh.lock. Settings must identify what runs.
+            with zipfile.ZipFile(args.app) as apk, apk.open("assets/parseh.zip") as stream, zipfile.ZipFile(stream) as payload:
+                version_file, = [name for name in payload.namelist() if re.fullmatch(r"parseh-[^/]+/VERSION", name)]
+                version = payload.read(version_file).decode().strip()
+            shown = page.js("ParsehApp.version()")
+            assert re.fullmatch(re.escape(version) + r" \([1-9][0-9]*\)", shown), (version, shown)
+            for path in ("/", "/words/", "/m/books/", "/m/videos/", "/studio/", "/studio/prompt", "/exercises/", "/later/",
                          "/m/books/add/", "/m/books/add/recording/", "/m/videos/add/", "/m/docs/add/",
                          "/m/decks/add/", "/licences/", "/m/settings/"):
                 page.goto(path)
@@ -511,6 +533,7 @@ def run():
             for path in ("/settings/network/", "/studio/new", "/anki/sync/"):
                 page.goto(path)
                 assert page.js("document.title === 'Not on this device'"), path
+                one_bar(page)
             print("PASS: keyed server, app-mode pages, bridge and browser-page refusal", flush=True)
             page, doc = edit_and_restore(target, page, stack)
             page = reinstall(target, page, stack, args.app, doc)

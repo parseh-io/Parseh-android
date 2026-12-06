@@ -92,6 +92,7 @@ def run(target, page, stack, tmp, checkout, only=None):
         page.goto("/studio/doc/" + doc["id"])
         page.assert_mobile()
         page.goto("/studio/doc/" + doc["id"] + "/edit")
+        page.assert_mobile()
         click("#ae-more")
         click(".ae-moresheet.dk-in #ae-m-add")
         pick("#ae-a-picture", "photo.png")
@@ -114,6 +115,7 @@ def run(target, page, stack, tmp, checkout, only=None):
         href = page.js("document.querySelector('#r-open').getAttribute('href')")
         assert any(d for d in page.api("/exercises/api/decks")["decks"] if d["name"] == "Travel words")
         page.goto(href)
+        page.assert_mobile()
         click("#ad-add")
         # Parseh a0.7.5 takes a tap on the sheet while it slides in: one click opens the form.
         click('.exa-tile[data-type="flashcard:vocab"]')
@@ -155,6 +157,7 @@ def run(target, page, stack, tmp, checkout, only=None):
         click("#r-open")
         until("imported film in the local player", lambda: page.js("location.pathname") == video and
               page.js("!!document.querySelector('video')"))
+        page.assert_mobile()
         open_note(video)
         print("PASS: picked a film and subtitles and opened the local player", flush=True)
 

@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Words in the Android WebView with a real translator and a paired, disposable computer."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import time
+
+from acceptance import APP, pair_partner, start_partner, until
+
+
+PAIR = "/words/it-en/"
+QUERY = "?code=it&gloss=en"
+STORE = "no_backup/parseh"
+
+
+def one_bar(page, title=None):
+    """Check the visible bar, including late-drawn bars in the editor and the add flows."""
+    until("app bar on " + page.js("location.pathname"), lambda: page.js("!!document.querySelector('.dk-bar')"))
+    if title:
+        visible(page, ".dk-bar-gear")
+    state = page.js("""(() => {
+      const visible = e => e?.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+      const bars = [...document.querySelectorAll('.dk-bar')].filter(visible);
+      const extra = [...document.querySelectorAll('body > .parseh-bar, body > header.m-topbar, body > header.topbar, '
+        + '[data-parseh-theme], .m-home, a.hublink, .dk-back, .m-back')].filter(e => visible(e) && !e.closest('.dk-bar'));
+      const t = bars[0]?.querySelector('.dk-bar-title');
+      return {path: location.pathname, count: bars.length, extra: extra.map(e => e.outerHTML.slice(0,120)),
+        title: visible(t) ? t.textContent.trim() : '', gear: !!visible(bars[0]?.querySelector('.dk-bar-gear'))};
+    })()""")
+    assert state["count"] == 1 and not state["extra"], state
+    if title:
+        assert state["title"] == title and state["gear"], state
+
+
+def visible(page, selector, timeout=40):
+    return until(selector, lambda: page.js(f"""(() => {{
+        const e = document.querySelector({json.dumps(selector)});
+        return e?.getClientRects().length && !e.closest('[data-last-known], [inert]') && (e.innerText || true);
+    }})()"""), timeout)
+
+
+def click(page, selector):
+    visible(page, selector)
+    page.js(f"document.querySelector({json.dumps(selector)}).click()")
+
+
+def pack(checkout, tree, bands):
+    # Use Parseh's fixture schema and thin-pair counts. Both revisions include the untranslated oven sentences.
+    subprocess.run([sys.executable, "-B", "-c", """
+import sys, json, os
+sys.path.insert(0, sys.argv[1])
+import app_device, words_fixture as fixture
+path = sys.argv[2]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+c = fixture.italian(path + '.new', extra=fixture.solo_words())
+c.execute("INSERT OR REPLACE INTO meta VALUES ('bands', ?)", (json.dumps(app_device.BANDS[sys.argv[3]]),))
+c.commit()
+c.close()
+os.replace(path + '.new', path)
+""", str(checkout / "tests"), str(tree / "corpus/it-en.words.db"), bands], check=True)
+
+
+def install_model(target, tmp, model):
+    """Optional offline fixture from 'python3 lib/getmt.py it en' in a disposable Parseh tree."""
+    archive = tmp / "model.tar"
+    with tarfile.open(archive, "w") as tar:
+        for name in ("engine", "it-en", "pairs.json"):
+            tar.add(model / name, arcname="mt/" + name)
+    with archive.open("rb") as stream:
+        subprocess.run(["adb", "-s", target.serial, "shell", "-T", "run-as", APP, "tar", "-xf", "-", "-C", STORE],
+                       stdin=stream, check=True, timeout=60)
+    target.adb("shell", "run-as", APP, "test", "-s", STORE + "/mt/it-en/meta.json")
+
+
+def no_pack(page):
+    visible(page, '[data-pack-state="missing"]')
+    assert not page.js("""!!document.querySelector('.wd-card:not(.wd-chooser):not([data-status]), '
+        + '[data-wd-build], [data-get-corpus], [data-study], [data-levels], [data-wd-placement], .wd-settings')""")
+    one_bar(page, "Words · Italian")
+
+
+def hover(page, selector, tap=False):
+    # The phone keeps :hover after a tap. Exercise the real Chromium rule, without changing the stylesheet.
+    x, y = page.js(f"""(() => {{
+        const b = document.querySelector({json.dumps(selector)});
+        b.scrollIntoView({{block:'center', behavior:'instant'}});
+        const r = b.getBoundingClientRect();
+        return [r.x+r.width/2, r.y+r.height/2];
+    }})()""")
+    page.cdp("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    visible(page, selector + ":hover", 5)
+    time.sleep(.25)  # The colour transition lasts .12 s.
+    ratio = contrast(page, selector)
+    if tap:
+        page.cdp("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        try:
+            time.sleep(.15)
+            contrast(page, selector)
+        finally:
+            page.cdp("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    return ratio
+
+
+def contrast(page, selector):
+    visible(page, selector)
+    ratio = page.js(f"""(() => {{
+        const el = document.querySelector({json.dumps(selector)});
+        let paper;
+        for (let n = el; n; n = n.parentElement) {{
+            paper = getComputedStyle(n).backgroundColor;
+            if (paper.startsWith('rgb(')) break;
+        }}
+        function lum(rgb) {{
+            const channels = rgb.match(/[0-9.]+/g).slice(0,3).map(c => c/255)
+                .map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
+            return channels[0]*.2126 + channels[1]*.7152 + channels[2]*.0722;
+        }}
+        const a = lum(getComputedStyle(el).color), b = lum(paper);
+        return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    }})()""")
+    assert ratio >= 4.5, (selector, ratio)
+    return round(ratio, 2)
+
+
+def study(page):
+    page.api("/words/api/settings", {"code": "it", "gloss": "en", "changes": {"direction": "production"}})
+    page.goto(PAIR + "word/forno")
+    one_bar(page, "Words · Italian")
+    page.goto(PAIR + "study?topic=noun.artifact", PAIR + "study")
+    one_bar(page, "Words · Italian")
+    assert visible(page, "[data-wd-machine-go]") == "Show a machine’s reading"
+    ex = page.js("ParsehWords.study.current()")
+    assert ex["unit"] == "forno" and ex["form"] == 1 and ex["machine"]["when"] == "now", ex
+    click(page, "[data-wd-machine-go]")
+    line = visible(page, "[data-wd-machine-line] bdi", 90)
+    assert len(line) > 3 and line != ex["machine"]["text"], line
+    click(page, "#btn-origin")
+    assert "kept nowhere" in visible(page, "[data-wd-machine-credit]")
+    assert "CC BY 2.0 FR" in visible(page, ".wd-sheet-body")
+    toggle = "[data-wd-form1]"
+    assert visible(page, toggle) == "Let me choose this word, not type it"
+    click(page, toggle)
+    until("bank toggle saved", lambda: page.js(
+        "document.querySelector('[data-wd-form1]').textContent === 'Ask me to type this word again'"))
+    assert visible(page, "[data-keep]") == "Copy into a deck…"
+    click(page, "[data-keep]")
+    visible(page, "[data-keep-go]")
+    assert page.js("document.querySelector('[data-deck] option').textContent") == "A new deck: Words · Italian"
+    click(page, "[data-keep-go]")
+    until("copy saved", lambda: page.api("/words/api/decks" + QUERY)["decks"])
+    until("copy dialog closed", lambda: page.js("!document.querySelector('.wd-sheet')"))
+    click(page, "#study-stage .ex-blank")
+    visible(page, ".ex-cloud-pick")
+    page.js("[...document.querySelectorAll('.ex-cloud-pick')].find(e => e.textContent.trim() === "
+            "ParsehWords.study.current().answer).click()")
+    visible(page, "#btn-check")
+    ratios = {}
+    for theme in ("light", "sepia", "dark"):
+        click(page, ".dk-bar-gear")
+        click(page, "[data-pg-index=colours]")
+        visible(page, "[data-pg-row=theme] .pg-chip")
+        page.js("[...document.querySelectorAll('[data-pg-row=theme] .pg-chip')].find(e => "
+                f"e.textContent.toLowerCase() === '{theme}').click()")
+        page.js("ParsehGear.mounted().close()")
+        until(theme, lambda: page.js(f"(document.body.dataset.theme || 'light') === '{theme}'"))
+        ratios[theme] = [contrast(page, ".dk-bar-title"), contrast(page, "[data-wd-machine-line] bdi"),
+                         hover(page, "#btn-check", tap=theme == "dark")]
+    visible(page, "#btn-next")
+    ratios["dark Next"] = hover(page, "#btn-next")
+    print("PASS: Words, bank toggle, origin, copy, real translation and primary button contrast", ratios, flush=True)
+    page.goto(PAIR + "study?topic=noun.artifact", PAIR + "study")
+    assert not page.js("!!document.querySelector('[data-wd-machine-line]')")
+    return line, ex["sentence"]
+
+
+def storage(target, tree, line, sentence):
+    """Check the actual schedule and deck on both sides, including each sync journal."""
+    history = "words/it-en/schedule/forno.json"
+    until("answer and deck on the computer", lambda:
+          (tree / history).exists() and sentence in (tree / history).read_text()
+          and any("forno" in f.read_text() for f in tree.glob("exercises/*/*/items/*.json")), 120)
+    roots = ["words", "exercises", "config/sync", "corpus/it-en.words.db"]
+    local = subprocess.check_output(["adb", "-s", target.serial, "exec-out", "run-as", APP,
+                                     "tar", "-cf", "-", "-C", STORE, *roots], timeout=60)
+    assert sentence.encode() in local and b"wordprog:it-en/forno" in local and b"/items/" in local
+    assert line.encode() not in local, "reading saved on device"
+    for folder in roots:
+        root = tree / folder
+        for f in [root] if root.is_file() else root.rglob("*"):
+            if f.is_file():
+                assert line.encode() not in f.read_bytes(), f
+    print("PASS: schedule and deck synced, reading absent from both stores and sync logs", flush=True)
+
+
+def run(target, page, stack, apk, tmp, checkout):
+    target.adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+    if os.environ.get("PARSEH_TEST_MT"):
+        install_model(target, tmp, Path(os.environ["PARSEH_TEST_MT"]))
+    page.goto("/words/?all", "/words/")
+    visible(page, "a.wd-lang")
+    one_bar(page, "Words")
+    page.goto(PAIR)
+    no_pack(page)
+    assert visible(page, 'a[data-wd-pair][href="/m/settings/devices/"]') == "Pair a computer"
+    refusal = page.api("/words/api/build", {"code": "it", "gloss": "en"}, expected=(409,))
+    assert "made on a computer" in refusal["error"], refusal
+    port, computer = start_partner(stack, apk, tmp, lambda tree: pack(checkout, tree, "under"))
+    tree, = tmp.glob("parseh-*/VERSION")
+    tree = tree.parent
+    peer = pair_partner(target, page, stack, port, computer)
+    def sync():
+        page.api("/settings/api/devices/sync-now", {"partner": peer})
+    def state():
+        return page.api("/words/api/state" + QUERY)
+    sync()
+    offer = until("computer's pack offer", lambda: state()["offers"], 120)[0]
+    route = "tcp:" + str(port)
+    target.adb("reverse", "--remove", route)
+    try:
+        target.adb("shell", "am", "force-stop", APP)
+        target.open()
+        page = target.page(stack)
+        page.goto(PAIR)
+        no_pack(page)
+        assert visible(page, "[data-wd-away]").startswith(offer["name"] + " does not answer just now")
+        assert page.js("document.querySelector('[data-wd-get]').disabled")
+    finally:
+        target.adb("reverse", "--no-rebind", route, route)
+    target.adb("shell", "am", "force-stop", APP)
+    target.open()
+    page = target.page(stack)
+    page.goto(PAIR)
+    no_pack(page)
+    assert "Get it from " + offer["name"] in visible(page, "[data-wd-get]:enabled")
+    click(page, "[data-wd-get]")
+    visible(page, '[data-pack-state="current"]', 90)
+    assert "18 of the 20 words" in visible(page, "[data-few-sentences]")
+    assert not page.js("!!document.querySelector('[data-wd-build]')")
+    print("PASS: no device build, unpaired, offline and reachable launches, fetched thin pack", flush=True)
+
+    page.goto("/m/settings/devices/")
+    visible(page, "#as-devices [data-partner]")
+    pack(checkout, tree, "over")
+    sync()
+    until("sync replaced the thin pack", lambda: not state()["pack"]["few_sentences"], 120)
+    card = until("one received for the pack", lambda: re.search(
+        r"\b1 received\b", page.js("document.querySelector('#as-devices [data-partner]')?.innerText || ''")))
+    # The live progress card updates separately from the settlement history loaded when opening Devices.
+    page.goto("/m/settings/devices/")
+    assert "practice pack came from" in visible(page, '[data-settled-what="pack"]')
+    print("PASS: newer practice pack settled and counted as", card.group(), flush=True)
+    page.goto(PAIR)
+    visible(page, "[data-study]")
+    assert not page.js("!!document.querySelector('[data-few-sentences]')")
+    if not state()["machine"]["have"]:
+        if not page.js("document.querySelector('[data-wd-machine-card]').open"):
+            click(page, "[data-wd-machine-card] summary")
+        click(page, "[data-wd-mach-get]")
+        click(page, "[data-wd-mach-go]")
+        until("Italian translator installed", lambda: state()["machine"]["have"], 240)
+    line, sentence = study(page)
+    sync()
+    storage(target, tree, line, sentence)
