@@ -28,6 +28,22 @@ Build 4 pins the released Parseh a0.7.5 archive at SHA-256 `03c6dc6df9bebc0cd8b7
 python3 tools/payload.py --variant debug --checkout ../Parseh --output build/payload/parseh.zip
 ```
 
+## Check an unpublished archive
+
+For a rehearsal use the upstream builder’s zip, its independently supplied SHA-256 and the checkout at the commit recorded inside it. Keep `parseh.lock` unchanged. For example, from the Android worktree with the SDK environment loaded:
+
+```sh
+export TMPDIR="$HOME/.cache/parseh-android-a080"
+mkdir -p "$TMPDIR"
+checkout="$(realpath ../Parseh-a0.8.0-provisional)"
+zip="$checkout-dist/parseh-a0.8.0.zip"
+sha=ee98ecbdc50e0f052cc66c5cac4d50ae7a6d16e52f740f7b71ef392b2e9565d7
+python3 tools/payload.py --variant debug --archive "$zip" --sha256 "$sha" --output build/payload/parseh.zip
+tools/release-check.sh --provisional "$zip" "$sha" "$checkout" android-a0.8.0-5
+```
+
+Gradle accepts `-PparsehArchive="$zip" -PparsehSha256="$sha"` for debug and the unsigned, non-debuggable `provisional` build type. Release refuses these inputs. The rehearsal checks both APKs with the same suites, using a disposable copy of the upstream fixtures. Its record lives under `build/release-check/provisional-<tag>/`, outside the signing script’s lookup. After pinning, move the unpushed tag to the pin commit and run the full check again without `--provisional`.
+
 ## Build and test, on your machine
 
 **All checks run locally, before the tag, as for Parseh.** GitHub only builds the unsigned APK and leaves it in a draft. Signing then refuses that draft unless its bytes are exactly the build you checked here. The builds are reproducible: both builders set `SOURCE_DATE_EPOCH=0` (hash-based Python bytecode) and `PYTHONHASHSEED=0`, and build 2's APK came out byte for byte the same on GitHub's two builders and two local checkouts.
