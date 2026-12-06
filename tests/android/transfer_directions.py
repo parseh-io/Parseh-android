@@ -28,11 +28,14 @@ def locked(target, host, sha, journal, denied, label, expected=None):
                 line, card(target, active_notification(target))[1] or ""), 30)
             print(f"{label} notification:", assert_progress_card(target, active_notification(target), title, line),
                   flush=True)
-    while len(host.chunks({sha}, journal)) < SIZE // MIB:
+    while len(rows := host.chunks({sha}, journal)) < SIZE // MIB:
         assert time.monotonic() - start < 180, f"{label} stalled with screen locked"
         power = target.adb("shell", "dumpsys", "power")
         assert "mWakefulness=Asleep" in power and foreground_service(target), f"{label}: foreground lost"
-        assert re.search(r"^\s*PARTIAL_WAKE_LOCK\s+'Parseh:transfer'", power, re.MULTILINE), f"{label}: CPU lock lost"
+        if not re.search(r"^\s*PARTIAL_WAKE_LOCK\s+'Parseh:transfer'", power, re.MULTILINE):
+            now = time.monotonic()
+            raise AssertionError(f"{label}: CPU lock lost after {now - start:.1f}s, "
+                                 f"{len(rows)} chunks, last chunk {now - rows[-1][0]:.1f}s ago")
         assert bool(active_notification(target)) == (not denied), f"{label}: notification permission"
         time.sleep(2)
     rows = host.chunks({sha}, journal)
