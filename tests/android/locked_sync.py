@@ -217,6 +217,9 @@ def verify_offsets(rows, digest, end, partial_at_cut=None):
 
 
 def idle(target, page, stack, path, token):
+    # The recovery returns once its film is on disk; its sync can still be ending (a few seconds on a0.8.1).
+    # The idle lock starts from an app with no work, then asserts the release as before.
+    until("the previous sync to end before the idle lock", lambda: released(target), 120)
     mark = marker(target)
     pid = engine(target)
     sleep_screen(target)
