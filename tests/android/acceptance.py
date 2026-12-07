@@ -388,6 +388,11 @@ def pair_partner(target, page, stack, port, computer):
     peer = paired["partner"]["id"]
     assert paired["partner"]["protocol"] >= 2
     assert any(p["device"]["calls_only"] for p in computer("/settings/api/devices/state", {})["partners"])
+    # Since Parseh a0.8.1 a device's first pairing with a computer asks "What comes onto this device?" and,
+    # unanswered (mode "ask"), takes nothing of the library. The suites check a device holding everything,
+    # so answer Everything, as the pairing sheet's second button does (Parseh docs/sync.md, decision 1).
+    if page.api("/m/holds/api/offer")["mode"] == "ask":
+        assert page.api("/m/holds/api/mode", {"mode": "all"})["holding"]["mode"] == "all"
     return peer
 
 

@@ -104,10 +104,15 @@ def run(target, page, stack, apk, root):
     page.js(f"void ParsehSync.askDelete({{kind:'doc',id:{json.dumps(first)}}}, {{title:'The saved edit'}})")
     until("Cancel focused", lambda: page.js("document.activeElement.matches('[data-sync-delete] [data-box=cancel]')"))
     labels = page.js("[...document.querySelectorAll('[data-sync-delete] [data-box]')].map(b => b.innerText)")
-    assert labels == ["Delete on every device", "Remove from this device only", "Cancel"], labels
+    # Since Parseh a0.8.1 a device's box has no "Remove from this device only": it points to Where it is →
+    # Leave on <computer> instead (Parseh docs/sync.md, "Choosing what a device holds", decision 13).
+    assert labels == ["Delete on every device", "Cancel"], labels
+    said = page.js("document.querySelector('[data-sync-delete]').innerText")
+    assert "To make room without deleting, use Where it is \u2192 Leave on " in said, said
     page.js("document.querySelector('[data-sync-delete] [data-box=cancel]').click()")
     assert read(page.api, first) == read(computer, first)
-    print("PASS: delete scopes, Cancel initially focused and no change on cancel", flush=True)
+    print("PASS: delete box with Delete on every device and Cancel, Cancel initially focused, Leave on the computer "
+          "pointed to, and no change on cancel", flush=True)
 
     # Deleting the device copy after the edit also checks that a later deletion cannot win.
     saved = edit(computer, first, "Saved before deletion.")
