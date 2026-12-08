@@ -7,7 +7,7 @@ plugins {
 }
 
 val lock = JsonSlurper().parse(rootProject.file("parseh.lock")) as Map<*, *>
-val buildNumber = 6
+val buildNumber = 7
 val checkout = providers.gradleProperty("parsehCheckout")
 
 val archive = providers.gradleProperty("parsehArchive")
