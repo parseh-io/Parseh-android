@@ -197,10 +197,15 @@ def storage(target, tree, line, sentence):
 
 
 def device_file(target, path):
-    """A file of the app's private store, or None when it is not there."""
-    got = subprocess.run(["adb", "-s", target.serial, "exec-out", "run-as", APP, "cat", STORE + "/" + path],
-                         capture_output=True, timeout=60)
-    return got.stdout if got.returncode == 0 else None
+    """A file of the app's private store, or None when it is not there. `adb exec-out` does not pass on the
+    device's exit status (a missing file gives cat's complaint on stdout), so `adb shell test` asks first."""
+    there = subprocess.run(["adb", "-s", target.serial, "shell", "run-as", APP, "test", "-f", STORE + "/" + path],
+                           capture_output=True, timeout=60)
+    if there.returncode == 1:
+        return None
+    assert there.returncode == 0, there
+    return subprocess.check_output(["adb", "-s", target.serial, "exec-out", "run-as", APP, "cat", STORE + "/" + path],
+                                   timeout=60)
 
 
 def delete_pack(target, page, peer, partner, state):
