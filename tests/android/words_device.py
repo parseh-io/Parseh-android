@@ -196,6 +196,54 @@ def storage(target, tree, line, sentence):
     print("PASS: schedule and deck synced, reading absent from both stores and sync logs", flush=True)
 
 
+def device_file(target, path):
+    """A file of the app's private store, or None when it is not there."""
+    got = subprocess.run(["adb", "-s", target.serial, "exec-out", "run-as", APP, "cat", STORE + "/" + path],
+                         capture_output=True, timeout=60)
+    return got.stdout if got.returncode == 0 else None
+
+
+def delete_pack(target, page, peer, partner, state):
+    """Parseh a0.8.2: Delete the practice pack… on a device. Only the pack goes: the word's progress stays, the
+    page offers Get it from <computer> again, no sync brings it back by itself, and getting it again goes on."""
+    history, pack_db = "words/it-en/schedule/forno.json", "corpus/it-en.words.db"
+    progress = device_file(target, history)
+    assert progress and device_file(target, pack_db), "no progress or pack on the device before deleting"
+    page.goto(PAIR)
+    visible(page, '[data-pack-state="current"]')
+    assert visible(page, "[data-wd-pack-delete]") == "Delete the practice pack…"
+    click(page, "[data-wd-pack-delete]")
+    said = visible(page, ".wd-sheet")
+    assert said.startswith("Delete the practice pack?") and "What you learned stays" in said, said
+    assert page.js("[...document.querySelectorAll('.wd-sheet-acts button')].map(b => b.innerText)") == [
+        "Keep it", "Delete it"]
+    click(page, "[data-wd-pack-delete-go]")
+    toast = until("the deletion's toast", lambda: re.fullmatch(
+        r"The practice pack is deleted: .+ freed\.",
+        page.js("document.querySelector('.wd-toast')?.textContent?.trim() || ''")))
+    no_pack(page)
+    assert "Get it from " + partner in visible(page, "[data-wd-get]:enabled")
+    assert device_file(target, pack_db) is None, "the pack file stayed"
+    assert device_file(target, history) == progress, "the word's progress changed"
+
+    def synced_since(before):
+        status = page.api("/settings/api/devices/overview", {})["status"]["partners"].get(peer, {})
+        return (status.get("state") == "idle" and status.get("last_ok") and status["last_ok"] != before
+                and not status.get("last_error"))
+    before = page.api("/settings/api/devices/overview", {})["status"]["partners"].get(peer, {}).get("last_ok")
+    page.api("/settings/api/devices/sync-now", {"partner": peer})
+    until("a sync after the deletion", lambda: synced_since(before), 120)
+    page.goto(PAIR)
+    no_pack(page)
+    assert device_file(target, pack_db) is None, "a sync brought the deleted pack back"
+    assert state()["offers"], "the computer's pack is no longer offered"
+    click(page, "[data-wd-get]")
+    visible(page, '[data-pack-state="current"]', 90)
+    assert device_file(target, history) == progress, "getting the pack again changed the word's progress"
+    print("PASS: deleted the practice pack in a sheet (" + toast.group() + "), progress kept, Get it from "
+          + partner + " offered, not brought back by a sync, and got again", flush=True)
+
+
 def run(target, page, stack, apk, tmp, checkout):
     target.adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     if os.environ.get("PARSEH_TEST_MT"):
@@ -265,3 +313,4 @@ def run(target, page, stack, apk, tmp, checkout):
     line, sentence = study(page)
     sync()
     storage(target, tree, line, sentence)
+    delete_pack(target, page, peer, offer["name"], state)
