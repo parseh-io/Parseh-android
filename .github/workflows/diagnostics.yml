@@ -82,6 +82,11 @@ jobs:
       - name: Assemble the package probe
         if: matrix.probe == 'Packages'
         run: ./gradlew --no-daemon :diagnostics:python:assembleDebug -PparsehCheckout="$GITHUB_WORKSPACE/upstream" -PprobeWheels="$RUNNER_TEMP/wheelhouse"
+      - name: Assemble the app for the playback check
+        if: matrix.probe == 'Playback'
+        run: |
+          python3 -m pip install websockets==15.0.1
+          ./gradlew --no-daemon :app:assembleDebug -PparsehCheckout="$GITHUB_WORKSPACE/upstream"
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

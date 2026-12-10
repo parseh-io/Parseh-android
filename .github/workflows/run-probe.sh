@@ -30,7 +30,7 @@ adb -s "$serial" shell getprop ro.build.fingerprint
 case "$PROBE" in
   Playback)
     status=0
-    python3 diagnostics/webview/run.py upstream --serial "$serial" 2>&1 | tee "$report" || status=$?
+    python3 diagnostics/webview/run.py --app app/build/outputs/apk/debug/app-debug.apk --serial "$serial" 2>&1 | tee "$report" || status=$?
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
       sed -n 's/^Playback result /- YouTube /p' "$report" >> "$GITHUB_STEP_SUMMARY"
     fi

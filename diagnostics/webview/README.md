@@ -1,23 +1,27 @@
 # Android WebView playback check
 
-Run from the Android repository with a **disposable** Android device or emulator, its screen unlocked, internet access, Python 3.12+, a JDK 17+ and Android SDK platform-tools, build-tools and a platform installed. The host Python must be able to start the Parseh checkout’s server.
+Run from the Android repository with a **disposable** Android device or emulator, its screen unlocked, internet access, Python 3.12+ with `websockets`, and a debug APK of the app built against the Parseh checkout to test (README, *Build a development APK*):
 
 ```sh
-python3 diagnostics/webview/run.py ../Parseh --sdk "$ANDROID_HOME" --serial emulator-5554
+./gradlew :app:assembleDebug -PparsehCheckout="$(realpath ../Parseh)"
+python3 diagnostics/webview/run.py --app app/build/outputs/apk/debug/app-debug.apk --serial emulator-5554
 ```
 
-The command creates a temporary tree at the checkout’s committed HEAD, starts its app-mode server with a fresh key, and adds a library record for each test video. The defaults are YouTube’s IFrame API example (`M7lc1UVf-VE`) and Blender Studio’s *Spring* (`WhWc3b3KhnY`). YouTube's oEmbed endpoint supplies a normal iframe for *Spring*. To choose different videos, repeat `--video VIDEO_ID`. ADB reverse takes the real mobile page to `http://127.0.0.1:<port>/youtube/v/<id>/` in the emulator. YouTube receives the Android WebView’s own network requests. [YouTube IFrame API example](https://developers.google.com/youtube/iframe_api_reference) · [YouTube’s embed metadata for Spring](https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DWhWc3b3KhnY&format=json)
-
-The probe uses the production package name because WebView can report the embedding app’s identity to YouTube. The script requires a disposable target with Parseh uninstalled. It uses a temporary signing key, installs the launch cookie and retains Android’s default WebView referrer, user agent, gesture and certificate handling. It performs one Android touch in each video’s iframe and reads the upstream `ParsehPlayer` handle. Every result includes the upstream player state and notice, WebView version, tap status and any WebView transport error. The probe removes its APK, port mapping and temporary server tree when it finishes.
+**From Parseh a0.8.3 the check drives the real app path.** It installs the app, files a library record for each test video in the app's own Parseh tree (`run-as`, debug builds only), and opens the real video door at `/youtube/v/<id>/`. There the video plays in the app's own player, a WebView underneath the page that is loaded with the app's ID as its base URL (docs/webview.md). The check waits three seconds after the upstream `ParsehPlayer` handle is ready and taps the centre of the door's player box with a real Android touch. If the video is still at its start nine seconds later, it taps once more. It reads the handle through the debug WebView's DevTools and the app's debug log lines. The defaults are YouTube's IFrame API example (`M7lc1UVf-VE`) and Blender Studio's *Spring* (`WhWc3b3KhnY`). Repeat `--video VIDEO_ID` to choose others. The check refuses a target where `io.parseh.app` is installed, because the identity is significant to WebView and YouTube. It uninstalls the app when it finishes. Every result includes the upstream player state, whether the app's own player was used, the taps, the playhead, any transport error for YouTube's hosts, and **the Referer YouTube received** for the embed request, as `shouldInterceptRequest` reports it. [YouTube IFrame API example](https://developers.google.com/youtube/iframe_api_reference) · [YouTube's embed metadata for Spring](https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DWhWc3b3KhnY&format=json)
 
 | Per-video result | Required observation |
 |---|---|
-| PASS | The keyed app-mode page exposes a ready YouTube player, Android taps the iframe, and media time advances by at least one second while playing. |
-| REFUSED | After the tap, the ready player shows Parseh’s message for YouTube embedding errors 101 or 150, with no observed WebView transport error. |
+| PASS | The app's page exposes a ready YouTube player, Android taps the player box, and media time advances by at least one second while playing. |
+| REFUSED | After the tap, the ready player shows Parseh's message for YouTube embedding errors 101 or 150, with no observed WebView transport error. |
 | FAIL | Playback never advances and the explicit refusal above is absent, or instrumentation fails. |
 
-The runner checks every requested video. The overall check requires at least one PASS and zero FAIL results. Two refusals leave the playback requirement unverified. GitHub lists each video’s result in its job summary and retains the detailed report even for a failed diagnostic. [YouTube player error codes](https://developers.google.com/youtube/iframe_api_reference#onError)
+The runner checks every requested video. The overall check requires at least one PASS, zero FAIL, and `https://io.parseh.app/` as the Referer of every video. Two refusals leave the playback requirement unverified. GitHub lists each video's result in its job summary and retains the detailed report even for a failed diagnostic. [YouTube player error codes](https://developers.google.com/youtube/iframe_api_reference#onError)
 
+The touch, navigation and channel checks of the same player are in the acceptance check `tests/android/app_player.py`.
+
+## Observed on 10 December 2026, the app's own player
+
+**Passed.** Google APIs x86_64 emulator, Android 16 (API 36), Android System WebView `com.google.android.webview 133.0.6943.137`, a debug APK built against Parseh a0.8.3 under development. Both defaults played after one tap. The IFrame API sample advanced from 0.285 to 1.719 seconds and *Spring* from 0.324 to 1.324 seconds. The Referer of both embed requests was `https://io.parseh.app/`, and no transport error was reported. An earlier version of the check tapped at the moment the handle became ready. The first video in each run played, and the second stayed at zero with no notice, whichever video came second. With the tap after three seconds both videos played. The older runs below used an APK of the check's own, whose player was embedded in the page on the loopback address.
 
 ## Observed on 28 November 2026
 
