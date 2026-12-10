@@ -80,7 +80,8 @@ final class AndroidBridge {
         }
         String version = owner.getPackageManager().getPackageInfo(owner.getPackageName(), 0).versionName;
         script.append('(').append(JSONObject.quote(Engine.deviceId(owner))).append(',')
-                .append(JSONObject.quote(version)).append(',').append(owner.needsJobPermission()).append(");");
+                .append(JSONObject.quote(version)).append(',').append(owner.needsJobPermission()).append(',')
+                .append(PlayerHost.offered(owner)).append(");");
         WebViewCompat.addWebMessageListener(web, "ParsehHost", Collections.singleton(origin),
                 (view, message, source, main, proxy) -> {
                     if (closed || !main || !owner.sameOrigin(source)) return;
@@ -124,6 +125,8 @@ final class AndroidBridge {
             case "pasteText": reply.done(pasteText()); break;
             case "theme": activity.systemColor(args.getString("color")); reply.done(null); break;
             case "layout": activity.deliverInsets(); reply.done(null); break;
+            // The video door's YouTube player, in a WebView of its own under this page (PlayerHost).
+            case "player": reply.done(activity.player().handle(args, reply.port)); break;
             case "backgroundSync": reply.done(Background.choice(activity)); break;
             case "setBackgroundSync":
                 String choice = args.getString("choice");

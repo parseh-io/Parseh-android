@@ -3,6 +3,7 @@ package io.parseh.app;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -10,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
@@ -52,6 +55,7 @@ public class MainActivity extends ComponentActivity {
     private ProgressBar progress;
     private WebView web;
     private AndroidBridge bridge;
+    private PlayerHost player;
     private FileDoors files;
     private Engine.Lease lease;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -97,7 +101,7 @@ public class MainActivity extends ComponentActivity {
             getWindow().setNavigationBarContrastEnforced(false);
         }
         files = new FileDoors(this, state);
-        root = new FrameLayout(this);
+        root = new Route(this);
         splash = new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
         splash.setGravity(Gravity.CENTER);
@@ -261,6 +265,7 @@ public class MainActivity extends ComponentActivity {
                 rememberPage(url);
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                if (player != null) player.close();
                 if (bridge != null) bridge.nextDocument();
             }
             @Override public void onPageFinished(WebView view, String url) {
@@ -294,19 +299,11 @@ public class MainActivity extends ComponentActivity {
             @Override public void onPermissionRequestCanceled(PermissionRequest request) {
                 if (micRequest == request) micRequest = null;
             }
-            @Override public void onShowCustomView(View view, CustomViewCallback cb) {
-                if (fullscreen != null) { cb.onCustomViewHidden(); return; }
-                fullscreen = view;
-                fullCallback = cb;
-                root.addView(view);
-                web.setVisibility(View.INVISIBLE);
-                WindowInsetsControllerCompat ctl = WindowCompat.getInsetsController(getWindow(), root);
-                ctl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                ctl.hide(WindowInsetsCompat.Type.systemBars());
-            }
+            @Override public void onShowCustomView(View view, CustomViewCallback cb) { showCustomView(view, cb); }
             @Override public void onHideCustomView() { leaveFullscreen(); }
         });
         bridge = new AndroidBridge(this, web, origin);
+        player = new PlayerHost(this, root, web);
         web.setDownloadListener((url, agent, disposition, mime, length) -> {
             Uri u = Uri.parse(url);
             if (sameOrigin(u)) bridge.download(url, disposition, mime);
@@ -336,7 +333,50 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
-    private void leaveFullscreen() {
+    /** A video's own full screen, the page's or the player's (PlayerHost): over everything, the bars hidden. */
+    void showCustomView(View view, WebChromeClient.CustomViewCallback cb) {
+        if (fullscreen != null) { cb.onCustomViewHidden(); return; }
+        fullscreen = view;
+        fullCallback = cb;
+        root.addView(view);
+        web.setVisibility(View.INVISIBLE);
+        WindowInsetsControllerCompat ctl = WindowCompat.getInsetsController(getWindow(), root);
+        ctl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        ctl.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    PlayerHost player() {
+        if (player == null) throw new IllegalStateException("No page is open");
+        return player;
+    }
+
+    /**
+     * Around the page and the player underneath it: when a finger goes down, the whole gesture goes to the player
+     * if the point is in the door's box and nothing of Parseh's lies over it there, otherwise to the page.
+     */
+    private final class Route extends FrameLayout {
+        private boolean toPlayer;
+
+        Route(Context context) { super(context); }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                boolean takes = player != null && player.takes(ev);
+                toPlayer = takes && fullscreen == null && splash.getVisibility() != View.VISIBLE;
+            }
+            if (!toPlayer) return super.dispatchTouchEvent(ev);
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) toPlayer = false;
+            return player != null && player.dispatch(ev);
+        }
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (player != null && event.getAction() == KeyEvent.ACTION_DOWN) player.keyed();
+        return super.dispatchKeyEvent(event);
+    }
+
+    void leaveFullscreen() {
         if (fullscreen == null) return;
         root.removeView(fullscreen);
         fullscreen = null;
@@ -508,7 +548,7 @@ public class MainActivity extends ComponentActivity {
         return "127.0.0.1".equals(uri.getHost()) || "localhost".equalsIgnoreCase(uri.getHost());
     }
 
-    private void openOutside(Uri uri) {
+    void openOutside(Uri uri) {
         String scheme = uri.getScheme();
         if (scheme == null || reservedLocalhost(uri) || Arrays.asList("file", "content", "javascript", "data", "blob",
                 "about", "intent", "vbscript").contains(scheme.toLowerCase(Locale.ROOT))) return;
@@ -571,6 +611,7 @@ public class MainActivity extends ComponentActivity {
         if (lease != null) lease.setUiVisible(true);
         Background.foreground(true);
         if (web != null) web.onResume();
+        if (player != null) player.resume();
         resumePage();
     }
     @Override protected void onPause() {
@@ -582,6 +623,7 @@ public class MainActivity extends ComponentActivity {
             rememberPage(web.getUrl());
             web.onPause();
         }
+        if (player != null) player.pause();
         super.onPause();
     }
     @Override protected void onStop() {
@@ -595,6 +637,8 @@ public class MainActivity extends ComponentActivity {
     private void disposeWebView() {
         leaveFullscreen();
         files.clear();
+        if (player != null) player.close();
+        player = null;
         if (bridge != null) bridge.close();
         root.removeView(web);
         web.destroy();

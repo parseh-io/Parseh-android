@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Called by the shell at document start only on the embedded server's origin.
-(function installAndroidBridge(deviceId, version, checkJobs) {
+(function installAndroidBridge(deviceId, version, checkJobs, playerOffered) {
     if (self !== top) return;
     const port = window.ParsehHost;
     const pending = new Map();
     let serial = 0;
+    // The video door's YouTube player, in a WebView of the shell's own (PlayerHost.java). Its state comes back
+    // on this port alone, and is handed to the one listener the door gave.
+    let playerListener = null;
     port.onmessage = event => {
-        const {id, value, error} = JSON.parse(event.data);
+        const message = JSON.parse(event.data);
+        if (message.player !== undefined) {
+            if (playerListener) try { playerListener(message.player); } catch (e) { console.error(e); }
+            return;
+        }
+        const {id, value, error} = message;
         const reply = pending.get(id);
         if (!reply) return;
         pending.delete(id);
@@ -56,7 +64,17 @@
             throw error;
         }
     }
+    // Only when the shell can load Parseh's player page: an older Parseh has none, and then the door embeds as before.
+    const player = !playerOffered ? undefined : Object.freeze({
+        open: (video, fs) => call('player', {op: 'open', video: String(video), fs: fs ? 1 : 0}),
+        send: command => call('player', {op: 'send', command: JSON.parse(JSON.stringify(command || {}))}),
+        place: (box, over) => call('player', {op: 'place', box: JSON.parse(JSON.stringify(box || {})),
+            over: JSON.parse(JSON.stringify(over || [])), ratio: window.devicePixelRatio || 1}),
+        close: () => call('player', {op: 'close'}),
+        listen: fn => { playerListener = typeof fn === 'function' ? fn : null; }
+    });
     window.ParsehApp = Object.freeze({
+        player,
         deviceId: () => deviceId, version: () => version, pickFile,
         save: (name, mime, bytes) => transfer('save', name, mime, bytes, ''),
         share: (name, mime, bytes, text) => transfer('share', name, mime, bytes, text || ''),
