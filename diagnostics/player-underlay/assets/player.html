@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{display:block;width:100%;height:100%}</style>
+</head><body><div id="p"></div><script>
+// The player page of the underlay probe. It loads nothing until the runner asks, and never plays by itself.
+var player = null, ready = false, error = null, states = [];
+window.load = function (id) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id) || player) return false;
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player('p', {
+      width: '100%', height: '100%', videoId: id,
+      playerVars: {rel: 0, playsinline: 1, fs: 0},
+      events: {
+        onReady: function () { ready = true; },
+        onStateChange: function (e) { states.push(e.data); },
+        onError: function (e) { error = e.data; }
+      }
+    });
+  };
+  var s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(s);
+  return true;
+};
+window.report = function () {
+  var f = document.querySelector('iframe');
+  return {href: location.href, ready: ready, error: error, states: states,
+          state: player && player.getPlayerState ? player.getPlayerState() : null,
+          time: player && player.getCurrentTime ? player.getCurrentTime() : null,
+          src: f ? f.src : '', w: innerWidth, h: innerHeight};
+};
+</script></body></html>

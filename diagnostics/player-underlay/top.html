@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html, body { margin: 0; background: transparent; font: 16px sans-serif; }
+  header { background: #b0185f; color: #fff; padding: 16px; height: 80px; }
+  #yt { position: relative; width: 100%; aspect-ratio: 16 / 9; background: transparent; outline: 3px dashed #b0185f; outline-offset: -3px; }
+  #over { position: absolute; right: 8px; bottom: 8px; padding: 10px 14px; }
+  main { background: #fffbe8; min-height: 100vh; padding: 16px; }
+  #below { padding: 12px 18px; }
+</style></head><body>
+<header>Top page from the loopback server</header>
+<div id="yt"><button id="over">over</button></div>
+<main><p>The box above paints nothing; the player WebView lies underneath.</p>
+<button id="below">below</button> <span id="log"></span></main>
+<script>
+// The page tells the shell where its box is and what of its own lies over it, in CSS pixels of the viewport.
+var taps = {over: 0, below: 0};
+['over', 'below'].forEach(function (id) {
+  document.getElementById(id).addEventListener('click', function () {
+    taps[id]++; document.getElementById('log').textContent = JSON.stringify(taps);
+  });
+});
+function rect(el) { var r = el.getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; }
+window.layout = function () {
+  return {box: rect(document.getElementById('yt')), over: [rect(document.getElementById('over'))], taps: taps};
+};
+</script></body></html>

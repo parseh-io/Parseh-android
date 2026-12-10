@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A disposable test APK, built by run.py only. It never ships: the app's Gradle build does not see this folder. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.parseh.app">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:testOnly="true" android:allowBackup="false" android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Parseh player underlay probe">
+        <activity android:name=".UnderlayActivity" android:exported="true" />
+    </application>
+</manifest>
