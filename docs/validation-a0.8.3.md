@@ -20,6 +20,68 @@ The same debug APK then passed the three new device checks below on a fresh Pixe
 
 Before the candidate existed, the cells ran against Parseh's checkout at `028b12f7` through the development override. The upright phone passed every suite. On the sideways tablet, locked-sync's first run caught the upload notification mid-update with no text. Build 7 saw the same thing and passed on a retry. A rerun alone on a fresh tablet passed, and so did every other suite in that cell.
 
+## The second candidate (Parseh 76520f6e)
+
+On 12 December 2026 the check ran again, on Parseh's next candidate archive. It was built with `lib/release.py build` at Parseh `76520f6e`: 1,387 files, 24,973,969 bytes, SHA-256 `38b50daeef598c5cf15e96b620573cb00515c80d6feb72e61c92adf9912b2021`. Since `76047c1c` it brings:
+
+- English → Chinese from the 2020 model;
+- the looping-transcript retry;
+- Words packs that carry the computer's machine readings;
+- vulgar meanings hidden;
+- the study page's help after the answer, with the `translate` job kind;
+- exchange.sqlite in WAL, and sessions.json under its own lock.
+
+`tools/payload.py --variant debug --archive` accepted the zip and its checksum. `tools/release-check.sh --provisional` then ran from a disposable clone of Android `ebcd3cd`, with a local tag `android-a0.8.3-7` as before. It started at 19:06 UTC and finished at 21:22 UTC.
+
+| Item | Result |
+|---|---|
+| Unsigned provisional APK | 260,341,321 bytes, SHA-256 `b207ba7ca49cce0fa6120be45219817cd61aa0f603846c7ec81da6c817af9b0c`. A second build from another clone gave the same bytes. It is 47,244 bytes larger than the first candidate's. |
+| Debug APK | 261,434,936 bytes, SHA-256 `f901cf84159cf433869b4875b3c77ac7b69f0762033ebd8a90d29d038e9a8853` |
+| Host checks | Unit tests, the translator against the reference, interrupted private-tree update, payload against the candidate's checksum, 16 KB zip alignment, 16 KB ELF alignment, provisional identity: pass |
+| Pixel 7 upright | Pass on the third attempt (see below) |
+| Pixel Tablet upright | Pass on the second attempt |
+| Pixel 7 sideways | Pass on the first attempt, notifications denied, export recovery included |
+| Pixel Tablet sideways | Pass on the first attempt |
+
+No attempt failed in a suite of Parseh's.
+
+- **First attempt.** Both upright cells stopped in the release smoke test, before any suite. Both emulators had booted at the same moment. `uiautomator dump` returned success but wrote no file, so the script's `cat` failed.
+- **Phone, second attempt.** The emulator was shut down from outside during locked-sync's first transfer, at 19:57:40 UTC. Its log shows a graceful shutdown, after which adb lost it.
+- **`--retry`.** Each retry reran only the cells that had not passed.
+
+**Device checks on the candidate's debug APK.** They ran on a fresh Pixel 7 emulator (4 GB, 4 cores) with the harness at this commit.
+
+- **[words-readings](../tests/android/words_readings_device.py)** (new) passed:
+  - **The pack.** The computer was unpacked from the APK's payload. Its fixture pack got three readings, written by the payload's own `lib/wordmachine.py`. The device got the pack through the real sync and Get.
+  - **The pair page.** Its card said "… made by The device check's translator (CC0) on 12 Dec 2026, on the check's computer; they take 4 KB of it. … with no translator needed on this device", and offered no making.
+  - **The press.** On *forno* it drew the stored line at once, with *Made by The device check's translator.* and the caution.
+  - **The ⓘ sheet.** It said "Made on the check's computer when the pack was assembled, and kept in the pack".
+  - **No translator.** No `/mt/api/translate` was asked, and the app's `:translator` process never started.
+- **[words-after](../tests/android/words_after_device.py)** (new) passed. The device held the pack, the Italian dictionary and the corpus of Parseh's `tests/words_after_harness.py`, put into the app's private store. The computer was unpacked from the APK's payload and paired, with Accept jobs on. Its translator was a **stand-in**: Parseh's made-up `fixedline` (it runs on the server), registered by `PARSEH_TRANSLATORS`, because a real one would need a download. The app held no model of its own, so no *Translate it on this device* was drawn. Steps 1–6 of Parseh's proposed check:
+  1. Before the answer there was no button, and nothing was asked of `dict`, `live-*` or `/mt/api/translate`.
+  2. After a wrong answer, touched for real, the page showed *Translate it on bruno-kubuntu* at 48 px. Three real touches each brought the computer's line through a `translate` job, credited *Made by The made-up translator of the tests on bruno-kubuntu, when you asked.*, with its caution. Each line was there when the tap helper's 1 s ended (1.02–1.04 s).
+  3. The device's `config/sync/jobs.json` held the three translate jobs, without the sentence or the line.
+  4. A real touch on *dorme* drew *The dictionary — not a gloss*, *dormire*, *to sleep*. Below it came the two other sentences that hold it, the corpus credit and Add to my words…, with "From the dictionary on this device".
+  5. With Accept jobs off on the computer, the page said "bruno-kubuntu does not accept jobs: turn on …" and drew no button for it.
+  6. With the computer SIGSTOPped (silent), the page gave up at 30.8 s: "bruno-kubuntu did not answer in 30 seconds: … so the job was taken back."
+
+  Not covered here, so still for the owner's phone:
+  - a real computer translator (quickmt), following the hand-over's steps 1 and 3;
+  - *Translate it on this device* with the app's own OPUS-MT model;
+  - a phone that leaves Wi-Fi.
+- **Rerun, all passed:**
+  - words-device: its real machine reading included, and the pack deletion;
+  - sync-device;
+  - work-cards: a sync, a job sent to the computer and work on the device;
+  - take-bar: *Take all 1 shown · 1 KB*, then the document taken with a real touch;
+  - translator: English → Italian 323 MB from Hugging Face through the Reading help, sentences in 75–247 ms (963 ms for the one of 243 characters), peak 551 MB, every refusal, Remove;
+  - word-models.
+
+  The four cells also ran words-device, sync-device, work-cards and locked-sync on the candidate.
+- No sync line dropped out the way Parseh's known red `test_sync_one_record` does ("B went idle once, at the end").
+
+`tools/acceptance/run-cell.sh` now runs words-readings and words-after in every cell. They need no network. This run's cells did not include them, because the cells ran from `ebcd3cd`.
+
 ## The app's translator
 
 `window.ParsehApp.translator` is Parseh's contract in `docs/app.md`, "The app's translator". [How it is built](translator.md)
