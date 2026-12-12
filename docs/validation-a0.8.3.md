@@ -31,6 +31,8 @@ Before the candidate existed, the cells ran against Parseh's checkout at `028b12
 - beam search and the n-gram bar on three models gave the same output;
 - the answer was the same with one thread and with four.
 
+English → Chinese's model was replaced on 2026-12-12 by the owner's choice (`parseh/opus-mt-en-zh` at `ee03dd80…`, Helsinki-NLP's 2020 model, 150 MB). The reference was made again from the new files and the test passed again, 6 of 6: *The children are reading a book in the garden.* → 孩子们在花园里看书.
+
 **On the device.** `tests/android/translator_device.py` ran with real touches on Parseh's own pages:
 
 - **Getting a model.** Settings → Reading help got English → Italian from `parseh/opus-mt-deu_eng_fra_por_spa-itc` on Hugging Face: 323 MB in 19–51 s. English → Catalan then said "nothing to download: its files are on this device already". Remove took Catalan first, whose files stayed for Italian, and then Italian with its files.
