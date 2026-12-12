@@ -70,6 +70,8 @@
         </receiver>
         <!-- Parseh's long tools (a reader's build), in a Python of their own so the pages keep their answers. -->
         <service android:name=".BuildService" android:exported="false" android:process=":build"/>
+        <!-- The app's translator: ONNX Runtime and one OPUS-MT model, in a process of their own (Parseh's docs/app.md). -->
+        <service android:name=".TranslatorService" android:exported="false" android:process=":translator"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>

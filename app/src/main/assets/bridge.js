@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Called by the shell at document start only on the embedded server's origin.
-(function installAndroidBridge(deviceId, version, checkJobs, playerOffered) {
+(function installAndroidBridge(deviceId, version, checkJobs, playerOffered, translatorOffered) {
     if (self !== top) return;
     const port = window.ParsehHost;
     const pending = new Map();
@@ -14,12 +14,15 @@
             if (playerListener) try { playerListener(message.player); } catch (e) { console.error(e); }
             return;
         }
-        const {id, value, error} = message;
+        const {id, value, error, code} = message;
         const reply = pending.get(id);
         if (!reply) return;
         pending.delete(id);
-        if (error) reply.reject(new Error(error));
-        else reply.resolve(value);
+        if (error) {
+            const failure = new Error(error);
+            if (code) failure.code = code;  // the translator's: "memory", "files" or "runtime"
+            reply.reject(failure);
+        } else reply.resolve(value);
     };
     function call(method, args = {}) {
         return new Promise((resolve, reject) => {
@@ -73,8 +76,21 @@
         close: () => call('player', {op: 'close'}),
         listen: fn => { playerListener = typeof fn === 'function' ? fn : null; }
     });
+    // The app's translator (Parseh's docs/app.md, "The app's translator"): OPUS-MT's models, which the app runs with
+    // ONNX Runtime in a process of its own. The model's files never cross the bridge: `model` is their folder,
+    // relative to Parseh's home on the device, and `spec` the model's facts for one direction.
+    const plain = value => JSON.parse(JSON.stringify(value === undefined ? null : value));
+    const translator = !translatorOffered ? undefined : Object.freeze({
+        about: () => call('translator', {op: 'about'}),
+        load: (model, spec) => call('translator', {op: 'load', model: String(model), spec: plain(spec)}),
+        translate: (model, spec, texts) => Array.isArray(texts)
+            ? call('translator', {op: 'translate', model: String(model), spec: plain(spec),
+                texts: texts.map(t => t == null ? '' : String(t))})
+            : Promise.reject(Object.assign(new Error('texts is a list of strings'), {code: 'runtime'})),
+        unload: () => call('translator', {op: 'unload'}).then(() => undefined)
+    });
     window.ParsehApp = Object.freeze({
-        player,
+        player, translator,
         deviceId: () => deviceId, version: () => version, pickFile,
         save: (name, mime, bytes) => transfer('save', name, mime, bytes, ''),
         share: (name, mime, bytes, text) => transfer('share', name, mime, bytes, text || ''),

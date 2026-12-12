@@ -16,6 +16,8 @@ import androidx.core.content.FileProvider;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebViewCompat;
 
+import io.parseh.app.mt.TranslatorException;
+
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -45,7 +47,9 @@ final class AndroidBridge {
     private final ExecutorService streams = Executors.newSingleThreadExecutor();
     private final Map<String, Transfer> transfers = new HashMap<>(); // used on io only
     private volatile boolean closed;
-    private int document;
+    private volatile int document;
+    // The app's translator (Parseh's docs/app.md, "The app's translator"), made on the page's first call.
+    private Translator translator;
 
     private class Reply {
         final JavaScriptReplyProxy port;
@@ -53,8 +57,11 @@ final class AndroidBridge {
         Reply(JavaScriptReplyProxy port, int id) { this.port = port; this.id = id; this.page = document; }
 
         void done(Object value) { send("value", value); }
-        void error(Exception e) { send("error", e.getMessage() == null ? e.toString() : e.getMessage()); }
-        private void send(String field, Object value) {
+        void error(Exception e) { send("error", e.getMessage() == null ? e.toString() : e.getMessage(), null); }
+        // The translator's failures carry the code Parseh's page reads: "memory", "files" or "runtime".
+        void failed(TranslatorException e) { send("error", e.getMessage(), e.code); }
+        private void send(String field, Object value) { send(field, value, null); }
+        private void send(String field, Object value, String code) {
             activity.runOnUiThread(() -> {
                 if (closed || page != document) return;
                 if (port == null) {
@@ -64,6 +71,7 @@ final class AndroidBridge {
                 try {
                     JSONObject reply = new JSONObject().put("id", id)
                             .put(field, value == null ? JSONObject.NULL : value);
+                    if (code != null) reply.put("code", code);
                     port.postMessage(reply.toString());
                 } catch (Exception ignored) { /* The frame may already have left. */ }
             });
@@ -81,7 +89,7 @@ final class AndroidBridge {
         String version = owner.getPackageManager().getPackageInfo(owner.getPackageName(), 0).versionName;
         script.append('(').append(JSONObject.quote(Engine.deviceId(owner))).append(',')
                 .append(JSONObject.quote(version)).append(',').append(owner.needsJobPermission()).append(',')
-                .append(PlayerHost.offered(owner)).append(");");
+                .append(PlayerHost.offered(owner)).append(',').append(true).append(");");
         WebViewCompat.addWebMessageListener(web, "ParsehHost", Collections.singleton(origin),
                 (view, message, source, main, proxy) -> {
                     if (closed || !main || !owner.sameOrigin(source)) return;
@@ -127,6 +135,15 @@ final class AndroidBridge {
             case "layout": activity.deliverInsets(); reply.done(null); break;
             // The video door's YouTube player, in a WebView of its own under this page (PlayerHost).
             case "player": reply.done(activity.player().handle(args, reply.port)); break;
+            // The app's translator: OPUS-MT's models in ONNX Runtime, in a process of its own (TranslatorService).
+            case "translator":
+                if (translator == null) translator = new Translator(activity);
+                Reply asked = reply;
+                translator.handle(args, () -> document, reply.page, new Translator.Answer() {
+                    @Override public void done(Object value) { asked.done(value); }
+                    @Override public void failed(TranslatorException e) { asked.failed(e); }
+                });
+                break;
             case "backgroundSync": reply.done(Background.choice(activity)); break;
             case "setBackgroundSync":
                 String choice = args.getString("choice");
@@ -383,6 +400,7 @@ final class AndroidBridge {
     }
     void close() {
         closed = true;
+        if (translator != null) translator.close();
         nextDocument();
         io.shutdown();
         streams.shutdown();

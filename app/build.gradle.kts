@@ -8,6 +8,8 @@ plugins {
 
 val lock = JsonSlurper().parse(rootProject.file("parseh.lock")) as Map<*, *>
 val buildNumber = 7
+// The app's translator (docs/translator.md): ONNX Runtime's official Android library, from Maven Central.
+val onnxRuntime = "1.32.0"
 val checkout = providers.gradleProperty("parsehCheckout")
 
 val archive = providers.gradleProperty("parsehArchive")
@@ -36,6 +38,18 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     buildFeatures { aidl = true; buildConfig = true }
+    defaultConfig { buildConfigField("String", "ONNX_RUNTIME", "\"$onnxRuntime\"") }
+    // The translator's Java is held to SentencePiece's and ONNX Runtime's own answers on the real models
+    // (tools/opusmt_reference.py): -PopusmtDist=<folder of the converted models>, else ../Parseh-translator-models/dist.
+    testOptions {
+        unitTests.all { test ->
+            val dist = providers.gradleProperty("opusmtDist").orNull
+                ?: rootProject.file("../Parseh-translator-models/dist").path
+            test.systemProperty("parseh.opusmt.dist", dist)
+            test.maxHeapSize = "3g"
+            test.testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
+        }
+    }
     androidResources { noCompress += "zip" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -114,4 +128,12 @@ dependencies {
     implementation("androidx.webkit:webkit:1.15.0")
     implementation("androidx.work:work-runtime:2.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntime")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260814")
+    // The same ONNX Runtime for the computer the tests run on, in place of the Android library.
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:$onnxRuntime")
 }
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") || it.name.endsWith("UnitTestCompileClasspath") }
+    .configureEach { exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android") }
