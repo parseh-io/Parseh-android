@@ -6,6 +6,22 @@ This build brings the app up to Parseh a0.8.3. It adds the app's translator, whi
 
 Build 8 pins the published Parseh a0.8.3: release commit `3a80ba1db340f299aba85dce466b667ddd42953b`, zip SHA-256 `61f00453632c97865cdad5bb62b3fcac67bfe03fded96d872e6999224fd373e3`. The zip was fetched from the release's assets with curl, passed `sha256sum --check --strict` against GitHub's sidecar, and holds `VERSION` a0.8.3. The same digest is in `parseh.lock`. Its `.parseh-release.json` names the release commit. `tools/payload.py --variant release` verified the sidecar against the lock and staged the zip. The build number in `app/build.gradle.kts` is 8, and the local tag is `android-a0.8.3-8`. The wheelhouse stayed at wheels-cp312-1.
 
+### Build 8's release check
+
+`tools/release-check.sh android-a0.8.3-8` ran on the tag's commit `a5be1e264ac40b9c71507a5ba23e5890ee80deb0`, from 21:36 to 23:57 UTC on 12 December 2026. Its record is `build/release-check/android-a0.8.3-8/record.json`.
+
+| Item | Result |
+|---|---|
+| Unsigned release APK | 260,341,205 bytes, SHA-256 `bcb3e51d1e2fe34d478d15a6d95f012f8006fd6b049aaa277329f8e348f690e2` |
+| Debug APK | SHA-256 `03926a245d6a414590eb193c95df35e942c6803e0de2d20cc4f80d1745b6ac70` |
+| Host checks | Unit tests, the translator against the reference, interrupted private-tree update, payload against `parseh.lock`, 16 KB zip alignment, 16 KB ELF alignment, release identity: pass |
+| Pixel 7 upright | Pass on the second attempt |
+| Pixel Tablet upright | Pass |
+| Pixel 7 sideways | Pass, notifications denied, export recovery included |
+| Pixel Tablet sideways | Pass |
+
+On the phone's first upright attempt, adb lost the emulator during locked-sync, while the check waited for the screen to sleep (`--- adb lost emulator-5554 at 21:47:28Z`). The emulator log shows a graceful shutdown. `--retry` reran only that cell, and it passed. Every cell ran the two new checks, words-readings and words-after. The silent computer was given up at 30.5–30.8 s.
+
 ## The release candidate's check
 
 On 12 December 2026, `tools/release-check.sh --provisional` checked Parseh's unpublished a0.8.3 archive. The archive was built with `lib/release.py build` at Parseh `76047c1c` (1,381 files, 24,926,727 bytes, SHA-256 `749b77392331e7ab67104927f0ee060ed23e1196fc43560c6aabdf222a94c498`). The check ran from a disposable clone of Android commit `a2279f85ed5a55b38e8a375704e0a3853f6f3e24`. That clone carried a local tag `android-a0.8.3-7`, so the identity check matched the unchanged build number. `tools/payload.py --variant debug --archive` accepted the same zip and checksum first. The check started at 03:26 UTC and finished at 05:02 UTC.
