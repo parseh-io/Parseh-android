@@ -1,6 +1,10 @@
-# Android validation for a0.8.3 (before the pin)
+# Android validation for a0.8.3
 
-This build brings the app up to Parseh a0.8.3. It adds the app's translator, which runs OPUS-MT's large models with ONNX Runtime in a process of its own, and three device checks for what a0.8.3 asks of the app. Nothing is pinned yet. `parseh.lock` still names a0.8.2, the build number in `app/build.gradle.kts` is still 7, and there is no tag in this checkout. Every result below is from Google's Android 16 x86-64 emulator (API 36, emulator 37.3.10, software graphics), not from a phone.
+This build brings the app up to Parseh a0.8.3. It adds the app's translator, which runs OPUS-MT's large models with ONNX Runtime in a process of its own, and three device checks for what a0.8.3 asks of the app. Build 8 pins the published Parseh a0.8.3 (see [The pin](#the-pin-build-8)). The sections before it record the checks of the unpublished candidates. Every result below is from Google's Android 16 x86-64 emulator (API 36, emulator 37.3.10, software graphics), not from a phone.
+
+## The pin (build 8)
+
+Build 8 pins the published Parseh a0.8.3: release commit `3a80ba1db340f299aba85dce466b667ddd42953b`, zip SHA-256 `61f00453632c97865cdad5bb62b3fcac67bfe03fded96d872e6999224fd373e3`. The zip was fetched from the release's assets with curl, passed `sha256sum --check --strict` against GitHub's sidecar, and holds `VERSION` a0.8.3. The same digest is in `parseh.lock`. Its `.parseh-release.json` names the release commit. `tools/payload.py --variant release` verified the sidecar against the lock and staged the zip. The build number in `app/build.gradle.kts` is 8, and the local tag is `android-a0.8.3-8`. The wheelhouse stayed at wheels-cp312-1.
 
 ## The release candidate's check
 
