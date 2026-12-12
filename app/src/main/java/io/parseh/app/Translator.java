@@ -112,6 +112,16 @@ final class Translator {
     }
 
     private Object call(String op, String model, String spec, String texts) throws Exception {
+        try {
+            return callOnce(op, model, spec, texts);
+        } catch (android.os.DeadObjectException gone) {
+            // The process had ended before this call reached it (Android took it back while it sat idle, and
+            // starts it again for the binding): once more, on the process Android started anew.
+            return callOnce(op, model, spec, texts);
+        }
+    }
+
+    private Object callOnce(String op, String model, String spec, String texts) throws Exception {
         ITranslator service;
         try {
             service = connect().get(CONNECT_MS, TimeUnit.MILLISECONDS);
@@ -122,6 +132,11 @@ final class Translator {
         String reply;
         try {
             reply = service.call(op, model, spec, texts);
+        } catch (android.os.DeadObjectException e) {
+            drop();
+            if (lowMemory()) throw new TranslatorException("memory",
+                    "Android stopped the translator: this device needed its memory.", e);
+            throw e;
         } catch (Exception e) {
             // Its process ended under the call: Android says why, and memory is the likeliest.
             drop();

@@ -37,8 +37,11 @@ import java.util.Locale;
 public final class TranslatorService extends Service {
     static final String TAG = "ParsehTranslator";
     static final long IDLE_MS = 10 * 60_000;
-    /** What a model takes while it works, for its two .onnx files' size: measured 1.9–2.1 × on a computer. */
-    static final double MEMORY_FACTOR = 2.1;
+    /**
+     * What a model takes while it works, for its two .onnx files' size: its peak was 1.77–1.85 × on the emulator
+     * (Android 16, x86-64: 540–563 MB for 305 MB) and up to 1.97 × on a computer (Parseh-translator-models' checks).
+     */
+    static final double MEMORY_FACTOR = 2.0;
 
     private final Object one = new Object();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -105,9 +108,9 @@ public final class TranslatorService extends Service {
                     long t0 = SystemClock.elapsedRealtimeNanos();
                     Marian.Output result = model.translate(text, spec);
                     if (BuildConfig.DEBUG)
-                        Log.i(TAG, String.format(Locale.ROOT, "sentence %s %d chars -> %d ids in %.0f ms, rss %d MB",
+                        Log.i(TAG, String.format(Locale.ROOT, "sentence %s %d chars -> %d ids in %.0f ms, rss %d MB, peak %d MB",
                                 spec.direction, text.length(), result.ids.length,
-                                (SystemClock.elapsedRealtimeNanos() - t0) / 1e6, rss() >> 20));
+                                (SystemClock.elapsedRealtimeNanos() - t0) / 1e6, rss() >> 20, peak() >> 20));
                     out.put(result.text);
                 }
                 return out;
@@ -137,7 +140,7 @@ public final class TranslatorService extends Service {
         long size = Marian.size(folder, spec);
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         getSystemService(ActivityManager.class).getMemoryInfo(memory);
-        long need = (long) (size * MEMORY_FACTOR);
+        long need = (long) (size * memoryFactor());
         if (size > 0 && memory.availMem - need < memory.threshold) {
             throw new TranslatorException("memory", String.format(Locale.ROOT,
                     "There is not enough free memory on this device to load the translator: it needs about %d MB, and %d MB are free.",
@@ -151,6 +154,18 @@ public final class TranslatorService extends Service {
                 memory.availMem >> 20));
     }
 
+    // Debug builds only: tests/android/translator_device.py makes the device look too small with a larger factor.
+    private double memoryFactor() {
+        if (BuildConfig.DEBUG) {
+            File asked = new File(getFilesDir(), "debug-translator-memory-factor");
+            try {
+                if (asked.isFile()) return Double.parseDouble(new String(Files.readAllBytes(asked.toPath()),
+                        StandardCharsets.UTF_8).trim());
+            } catch (IOException | NumberFormatException ignored) { /* the measured factor */ }
+        }
+        return MEMORY_FACTOR;
+    }
+
     private void unload(String why) {
         synchronized (one) {
             if (model == null) return;
@@ -162,10 +177,15 @@ public final class TranslatorService extends Service {
     }
 
     /** This process's resident memory, from /proc (debug measurements and the log). */
-    static long rss() {
+    static long rss() { return status("VmRSS:"); }
+
+    /** The most this process has held at once. */
+    static long peak() { return status("VmHWM:"); }
+
+    private static long status(String key) {
         try {
             for (String line : new String(Files.readAllBytes(new File("/proc/self/status").toPath()), StandardCharsets.UTF_8).split("\n"))
-                if (line.startsWith("VmRSS:")) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
+                if (line.startsWith(key)) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
         } catch (IOException | NumberFormatException ignored) { /* unknown */ }
         return 0;
     }

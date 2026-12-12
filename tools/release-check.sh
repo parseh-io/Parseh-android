@@ -36,6 +36,9 @@ emulator_version=$(emulator -version 2>/dev/null | sed -n 's/^Android emulator v
 [[ "$(printf '%s\n' 37.3.10 "$emulator_version" | sort -V | head -1)" == 37.3.10 ]] || missing+=("emulator 37.3.10 or later")
 [[ -d "$ANDROID_HOME/system-images/android-36/google_apis/x86_64" ]] || missing+=("system-images;android-36;google_apis;x86_64")
 for style in siunitx.sty physics.sty; do kpsewhich "$style" >/dev/null || missing+=("$style"); done
+# The translator's Java is held to the reference on the real converted models (docs/translator.md).
+opusmt_dist=$(realpath -m "${PARSEH_OPUSMT_DIST:-$root/../Parseh-translator-models/dist}")
+[[ -f "$opusmt_dist/opus-mt-tr-en/encoder_model.int8.onnx" ]] || missing+=("the OPUS-MT models at $opusmt_dist (set PARSEH_OPUSMT_DIST)")
 if (( ${#missing[@]} )); then
   echo "Install first: ${missing[*]}" >&2
   exit 1
@@ -115,6 +118,8 @@ host() {
   if (cd "$out/source" && "$@") >> "$out/host.log" 2>&1; then note "PASS: $name"; else note "FAIL: $name (see $out/host.log)"; exit 1; fi
 }
 host "unit tests" python3 -B -m unittest discover -s tests
+host "translator against the reference" bash -c "SOURCE_DATE_EPOCH=0 PYTHONHASHSEED=0 ./gradlew ${gradle_args[*]} \
+  :app:testDebugUnitTest -PopusmtDist='$opusmt_dist' && ! grep -l '<skipped' app/build/test-results/testDebugUnitTest/*.xml"
 host "interrupted private-tree update" python3 -B tests/android/storage_update.py "$app"
 host "payload matches $variant checksum" bash -c \
   "test \"\$(unzip -p '$unsigned' assets/parseh.zip | sha256sum | cut -d' ' -f1)\" = \"$sha\""
