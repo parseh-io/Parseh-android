@@ -161,8 +161,9 @@ def leave_recents(target):
         for row in target.adb("shell", "dumpsys", "activity", "recents").splitlines()), 20)
 
 
-def start_partner(stack, apk, root, prepare=None, launcher="serve.py"):
+def start_partner(stack, apk, root, prepare=None, launcher="serve.py", env=None):
     # The partner gets exactly the payload the installed APK carries, including its release manifest.
+    # `env` adds variables of the check's own, such as a made-up translator registered by PARSEH_TRANSLATORS.
     with zipfile.ZipFile(apk) as android:
         with android.open("assets/parseh.zip") as source:
             with zipfile.ZipFile(source) as upstream:
@@ -176,7 +177,8 @@ def start_partner(stack, apk, root, prepare=None, launcher="serve.py"):
         port = sock.getsockname()[1]
     home = root / "home"
     home.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PARSEH_")}
+    extra, env = env or {}, {k: v for k, v in os.environ.items() if not k.startswith("PARSEH_")}
+    env.update(extra)
     env.update(HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_DATA_HOME=str(home / ".local/share"), PYTHONDONTWRITEBYTECODE="1")
     log = stack.enter_context((root / "partner.log").open("w"))
@@ -215,6 +217,7 @@ def start_partner(stack, apk, root, prepare=None, launcher="serve.py"):
             return False
 
     until("temporary partner", running, 90)
+    api.process = process   # a check that makes the computer silent stops this process (SIGSTOP)
     return port, api
 
 
@@ -432,7 +435,7 @@ def run():
     parser.add_argument("--timeout-worker", action="store_true",
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
     parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive", "answers", "work-cards",
-                                        "words-device", "sync-device", "launch-device"])
+                                        "words-device", "words-readings", "words-after", "sync-device", "launch-device"])
     parser.add_argument("--away-minutes", type=float, default=10,
                         help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
@@ -483,6 +486,12 @@ def run():
         if args.only == "words-device":
             from words_device import run as words
             return words(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
+        if args.only == "words-readings":
+            from words_readings_device import run as words_readings
+            return words_readings(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
+        if args.only == "words-after":
+            from words_after_device import run as words_after
+            return words_after(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
         if args.only == "sync-device":
             from sync_device import run as sync
             return sync(target, page, stack, args.app, tmp)
