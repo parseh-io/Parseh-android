@@ -24,6 +24,12 @@ The packaged `spacy_ontonotes.zip` has SHA-256 `b216e7f92de7ae285aeab8feba2faa8e
 
 The earlier development build also contained the optional `postag.zip` from PKUSEG v0.0.16. Its release identifies it as the part-of-speech model. The download contains `features.pkl` and `weights.npz`. The authors license their code under MIT, and the release and archive give no separate grant for redistributing these weights. The public wheelhouse omits this optional download. The published word model and pypinyin provide offline segmentation and readings. Parseh checks separately whether a part-of-speech model is installed. [Original POS release](https://github.com/lancopku/pkuseg-python/releases/tag/v0.0.16) · [Release README](https://github.com/lancopku/pkuseg-python/blob/v0.0.16/README.md) · [spaCy’s Chinese model provenance](https://spacy.io/usage/models/#chinese-language-support)
 
+## ONNX Runtime
+
+From build 8 the APK carries ONNX Runtime 1.32.0 to run OPUS-MT's translation models. It is Microsoft's own Android library, `com.microsoft.onnxruntime:onnxruntime-android:1.32.0`, fetched from Maven Central as the shell's other Java libraries are. The AAR's SHA-1 `e66a7eab2d1ce3118eb0cfb75ef190c2f4a83024` matches Maven Central's published checksum. Its SHA-256 is `8e8dbb412ed4939675a157702f0c1e3621b436a645af7f7244536ac20bfad628`. ONNX Runtime is MIT-licensed. The APK includes its `LICENSE` and `ThirdPartyNotices.txt` from the `v1.32.0` tag as `assets/licenses/onnxruntime-LICENSE.txt` and `assets/licenses/onnxruntime-ThirdPartyNotices.txt`. The library is used as published and is not rebuilt. Its sources are at that tag. [ONNX Runtime v1.32.0](https://github.com/microsoft/onnxruntime/tree/v1.32.0) · [The app's translator](translator.md)
+
+The translation models are not in the APK. Parseh downloads them from the `parseh/*` repositories on Hugging Face when a person asks, and its Settings door shows each model's licence.
+
 ## Rebuild
 
 From the Android source checkout use a Linux x86-64 host, Python 3.12, Rust, and an Android SDK at `ANDROID_HOME` with NDK 27.3.13750724. Build the wheels or package the tested copies as follows.
