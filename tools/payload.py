@@ -59,6 +59,7 @@ def checkout_payload(checkout, temp, output, version):
 def prepare(variant, checkout, output, lockfile=LOCK, *, archive=None, sha256=None):
     lock = json.loads(lockfile.read_text())
     version = lock["version"]
+    name = None
     if not re.fullmatch(r"a\d+\.\d+\.\d+", version):
         raise ValueError("Invalid Parseh release version")
     if variant == "release" and checkout is not None:
@@ -68,10 +69,11 @@ def prepare(variant, checkout, output, lockfile=LOCK, *, archive=None, sha256=No
             raise ValueError("Local archives are for development only, without --checkout")
         if archive is None or not re.fullmatch(r"[0-9a-f]{64}", sha256 or ""):
             raise ValueError("Supply both --archive and --sha256")
-        match = re.fullmatch(r"parseh-(a\d+\.\d+\.\d+)\.zip", archive.name)
+        # A rehearsal's zip is named by its tag, as Parseh's builder names it: parseh-aX.Y.Z-rcN.zip, N from 1.
+        match = re.fullmatch(r"parseh-((a\d+\.\d+\.\d+)(?:-rc[1-9]\d*)?)\.zip", archive.name)
         if not match:
-            raise ValueError("Expected parseh-aX.Y.Z.zip")
-        version = match[1]
+            raise ValueError("Expected parseh-aX.Y.Z.zip or parseh-aX.Y.Z-rcN.zip")
+        name, version = match[1], match[2]
     output = output.resolve()
     if checkout is not None:
         checkout = checkout.resolve(strict=True)
@@ -81,6 +83,7 @@ def prepare(variant, checkout, output, lockfile=LOCK, *, archive=None, sha256=No
         version = (checkout / "VERSION").read_text().strip()
         if not re.fullmatch(r"a\d+\.\d+\.\d+", version):
             raise ValueError("Invalid Parseh checkout version")
+    name = name or version
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="parseh-stage-", dir=output.parent) as directory:
         temp = Path(directory)
@@ -95,10 +98,13 @@ def prepare(variant, checkout, output, lockfile=LOCK, *, archive=None, sha256=No
         else:
             checkout_payload(checkout, temp, staged, version)
         with zipfile.ZipFile(staged) as z:
-            prefix = f"parseh-{version}/"
+            prefix = f"parseh-{name}/"
+            if prefix + "VERSION" not in z.namelist():
+                raise ValueError(f"The zip has no {prefix}VERSION")
             if z.read(prefix + "VERSION").decode().strip() != version:
                 raise ValueError("Embedded VERSION disagrees with parseh.lock")
-            if json.loads(z.read(prefix + ".parseh-release.json"))["version"] != version:
+            # VERSION says the version; the manifest says what was built, a rehearsal's tag included.
+            if json.loads(z.read(prefix + ".parseh-release.json"))["version"] != name:
                 raise ValueError("Embedded release manifest disagrees with parseh.lock")
         staged.replace(output)
     return version
@@ -108,7 +114,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=("debug", "release"), required=True)
     parser.add_argument("--checkout", type=Path)
-    parser.add_argument("--archive", type=Path, help="development only: parseh-aX.Y.Z.zip")
+    parser.add_argument("--archive", type=Path, help="development only: parseh-aX.Y.Z.zip or a rehearsal's parseh-aX.Y.Z-rcN.zip")
     parser.add_argument("--sha256", help="expected SHA-256 of --archive")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resources", type=Path, help="generate Android launcher resources from that archive")
@@ -119,10 +125,11 @@ if __name__ == "__main__":
         version = prepare(args.variant, args.checkout, args.output, archive=args.archive, sha256=args.sha256)
         if args.resources:
             with zipfile.ZipFile(args.output) as z:
+                record, = [n for n in z.namelist() if n.count("/") == 1 and n.endswith("/.parseh-release.json")]
                 for asset, dest in [("parseh-192.png", "mipmap-nodpi/parseh.png"),
                                     ("parseh-maskable-512.png", "drawable-nodpi/parseh_maskable.png")]:
                     icon = args.resources / dest
                     icon.parent.mkdir(parents=True, exist_ok=True)
-                    icon.write_bytes(z.read(f"parseh-{version}/lib/icons/{asset}"))
+                    icon.write_bytes(z.read(record.split("/")[0] + f"/lib/icons/{asset}"))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         sys.exit(f"Cannot prepare Parseh payload: {error}")

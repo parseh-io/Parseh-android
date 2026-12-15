@@ -16,7 +16,8 @@ val archive = providers.gradleProperty("parsehArchive")
 val digest = providers.gradleProperty("parsehSha256")
 val localArchive = archive.isPresent || digest.isPresent
 val upstream = when {
-    localArchive -> file(archive.get()).name.removePrefix("parseh-").removeSuffix(".zip")
+    // A rehearsal's zip, parseh-aX.Y.Z-rcN.zip, is the version aX.Y.Z (tools/payload.py checks its VERSION).
+    localArchive -> file(archive.get()).name.removePrefix("parseh-").removeSuffix(".zip").replace(Regex("-rc[1-9][0-9]*$"), "")
     checkout.isPresent -> file(checkout.get()).resolve("VERSION").readText().trim()
     else -> lock["version"] as String
 }

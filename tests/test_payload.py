@@ -61,6 +61,30 @@ class PayloadTests(unittest.TestCase):
             network.assert_not_called()
         self.assertEqual(self.output.read_bytes(), self.archive)
 
+    def test_local_archive_may_be_a_rehearsal_of_its_version(self):
+        # Parseh's builder names a rehearsal's zip by its tag, parseh-a0.7.1-rc1.zip: its folder and its manifest
+        # say a0.7.1-rc1, while VERSION already says a0.7.1. The payload is staged as it is, for the version a0.7.1.
+        rehearsal = io.BytesIO()
+        with zipfile.ZipFile(rehearsal, "w") as z:
+            z.writestr("parseh-a0.7.1-rc1/VERSION", "a0.7.1\n")
+            z.writestr("parseh-a0.7.1-rc1/.parseh-release.json", json.dumps({"version": "a0.7.1-rc1"}))
+        rehearsal = rehearsal.getvalue()
+        archive = self.root / "parseh-a0.7.1-rc1.zip"
+        archive.write_bytes(rehearsal)
+        digest = hashlib.sha256(rehearsal).hexdigest()
+        self.lock.write_text(json.dumps({"version": "a0.7.0"}))
+        with patch.object(payload, "urlopen") as network:
+            self.assertEqual(payload.prepare("debug", None, self.output, self.lock, archive=archive, sha256=digest),
+                             VERSION)
+            for name in ["parseh-a0.7.1-rc0.zip", "parseh-a0.7.1-rc01.zip", "parseh-a0.7.1-RC1.zip",
+                         "parseh-a0.7.1-beta.zip", "parseh-a0.7.1-rc2.zip"]:
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    renamed = self.root / name
+                    renamed.write_bytes(rehearsal)
+                    payload.prepare("debug", None, self.output, self.lock, archive=renamed, sha256=digest)
+            network.assert_not_called()
+        self.assertEqual(self.output.read_bytes(), rehearsal)
+
     def test_download_preserves_the_exact_verified_zip(self):
         self.stage_download(self.archive, f"{self.digest}  {FILENAME}\n")
         self.assertEqual(self.output.read_bytes(), self.archive)
