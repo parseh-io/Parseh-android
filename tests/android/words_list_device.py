@@ -308,14 +308,28 @@ def run(target, page, stack, apk, tmp, checkout):
     visible(page, "[data-wd-add-here]", 20)
     screen_tap(target, page, "[data-wd-add-here]")
     visible(page, "[data-add-set] select[data-wl-set-choose]", 10)
-    screen_tap(target, page, "[data-add-set] select[data-wl-set-choose]")
-    time.sleep(1.5)
-    target.adb("shell", "uiautomator", "dump", "/sdcard/parseh-ui.xml")
-    xml = target.adb("shell", "cat", "/sdcard/parseh-ui.xml")
-    target.adb("shell", "rm", "/sdcard/parseh-ui.xml")
-    x1, y1, x2, y2 = map(int, re.search(r'text="Colours"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml).groups())
-    target.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))      # Android's own list picker
-    time.sleep(1)
+    if page.js("Math.min(screen.width, screen.height) < 600"):
+        # A phone's WebView offers a <select> in Android's own list dialog: its row touched for real.
+        screen_tap(target, page, "[data-add-set] select[data-wl-set-choose]")
+
+        def picker():
+            target.adb("shell", "uiautomator", "dump", "/sdcard/parseh-ui.xml", check=False)
+            xml = target.adb("shell", "cat", "/sdcard/parseh-ui.xml", check=False)
+            target.adb("shell", "rm", "-f", "/sdcard/parseh-ui.xml", check=False)
+            # the dialog's own row (a native TextView), not the page's set card behind it, which says Colours too
+            for node in re.findall(r"<node [^>]*>", xml):
+                if 'text="Colours"' in node and re.search(r'class="android\.widget\.(Checked)?TextView"', node):
+                    return re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        x1, y1, x2, y2 = map(int, until("Colours in Android's list dialog", picker, 15).groups())
+        target.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+        time.sleep(1)
+        chose = "Android's list dialog"
+    else:
+        # A tablet's WebView draws a dropdown that uiautomator does not see and that opens in a place of its own: the
+        # choice is made on the element, as the dropdown's row makes it (not a touch).
+        page.js(f"(s => {{ s.value = {sid!r}; s.dispatchEvent(new Event('change', {{bubbles: true}})); return true; }})"
+                "(document.querySelector('[data-add-set] select[data-wl-set-choose]'))")
+        chose = "the select element (a tablet's dropdown is not driven)"
     assert page.js("document.querySelector('[data-add-set] select').value") == sid
     assert visible(page, "[data-add-set-says]") == "It comes when you study Colours."
     screen_tap(target, page, "[data-add-q]")
@@ -337,7 +351,7 @@ def run(target, page, stack, apk, tmp, checkout):
     topics = page.js("[...document.querySelectorAll('.wd-topic, [data-topic]')].map(e => e.textContent)").__str__()
     assert "Colours (your set)" in topics, topics
     print(f"PASS: the set Colours made with the keyboard, {first['key']} put in from its page and arancione from Add "
-          "a word (Android's list picker), the card '2 words · 2 not studied yet', Topics 'Colours (your set)'",
+          f"a word ({chose}), the card '2 words · 2 not studied yet', Topics 'Colours (your set)'",
           flush=True)
     screen_tap(target, page, "[data-wl-set-study]")
     until("the set's session", lambda: page.js("location.search") == f"?topic=set%3A{sid}"
