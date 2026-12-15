@@ -204,9 +204,15 @@ def last_launch(target, page, stack, apk, tmp, checkout):
 
 def first_tap(target, stack, href, shown):
     # SharedPreferences.apply writes asynchronously. Let the return to the hub
-    # reach disk before killing the process, outside the timed interval.
-    until("hub saved for the next cold launch", lambda: '<string name="page">/</string>' in
-          target.adb("shell", "run-as", APP, "cat", "shared_prefs/MainActivity.xml"), 10)
+    # reach disk before killing the process, outside the timed interval. The new
+    # file can read "/" while Android is still syncing it: until the sync ends,
+    # the previous page is kept as MainActivity.xml.bak, and a process killed then
+    # reopens that page, because Android restores the backup on the next start.
+    # So the write is final only once "/" is there and the backup is gone.
+    until("hub saved for the next cold launch", lambda: target.adb(
+        "shell", "run-as", APP, "sh", "-c",
+        "'test ! -e shared_prefs/MainActivity.xml.bak && cat shared_prefs/MainActivity.xml'",
+        check=False).count('<string name="page">/</string>') == 1, 10)
     page = cold(target, stack)
     assert page.js("location.pathname") == "/", (href, page.js("location.pathname"))
     x, y, age, sent = page.js("""(() => {

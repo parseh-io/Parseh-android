@@ -75,7 +75,25 @@ A retry was stopped, because its checks were the unmended ones. The record was m
 | Pixel 7 sideways | Pass, 96 checks, notifications denied, export recovery included |
 | Pixel Tablet sideways | Pass on `--retry`, 94 checks (see below) |
 
-**The tablet held sideways, first attempt.** Every suite before it had passed, and every step of launch-device up to the cold launches. After the door to the books had been timed, the check returned to the hub and waited until the app had saved "/" as the page to open. The next cold launch then opened `/m/books/`, and the check stopped: `('/youtube/', '/m/books/')`. This is the app's own memory of the page, not Parseh's code. The step passed in the other three cells, on the retry, and in every cell of rc1. It is recorded here, not mended. Its one `--- adb lost` line was half an hour earlier (15:28:56 UTC), after which the suites had gone on and passed.
+**The tablet held sideways, first attempt.** Every suite before it had passed, and every step of launch-device up to the cold launches. After the door to the books had been timed, the check returned to the hub and waited until the app had saved "/" as the page to open. The next cold launch then opened `/m/books/`, and the check stopped: `('/youtube/', '/m/books/')`. The step passed in the other three cells, on the retry, and in every cell of rc1. The cause was the check's own wait, found afterwards (below). Its one `--- adb lost` line was half an hour earlier (15:28:56 UTC), after which the suites had gone on and passed.
+
+**Why the cold launch reopened the books.** The app saves the page it is on with `SharedPreferences.apply()`, which writes in the background. Android renames the old `MainActivity.xml` to `MainActivity.xml.bak`, writes and syncs the new file, and only then deletes the backup. If the process dies before that, Android restores the backup on the next start. The check waited only until the file said "/", which it does before the sync ends, and then force-stopped the app. Killed in that window, the app reopened the page from before, `/m/books/`.
+
+This was found by repeating the step alone on rc2's debug APK, rebuilt from the same sources (SHA-256 `3539e0e3…`, the same as the run's), on the check's own emulators:
+
+| Conditions | Wait | Tries | Reopened elsewhere | Backup still there at the wait |
+|---|---|---:|---:|---:|
+| Tablet held sideways, quiet host | the check's | 30 | 0 | 0 |
+| Phone upright, quiet host | the check's | 30 | 0 | 0 |
+| Tablet held sideways, disk pressure in the emulator | the check's | 30 | 1 | 1 |
+| Phone upright, disk pressure, beside the tablet | the check's | 30 | 8 | 9 |
+| Tablet held sideways, disk pressure | the mended one | 60 | 0 | 0 |
+| Phone upright, disk pressure, beside the tablet | the mended one | 60 | 0 | 0 |
+| Tablet held sideways, disk pressure, beside the phone | the mended one | 60 | 0 | 0 |
+
+The disk pressure is a loop of `dd … conv=fsync` inside the emulator, which slows each sync as a loaded host does. Each try that reopened the books had the backup, holding `/m/books/`, when the wait passed (13 ms to 1.9 s after the hub arrived), and still after the force-stop. In one try the backup held "/" already, and it reopened "/".
+
+The app needs no mend. Android finishes the writes of `apply()` when an activity stops, so leaving Parseh, or sweeping it out of the recent apps, keeps the page. Only a process killed while Parseh is in front and within the sync loses it, and it then opens the page from a moment before. `am force-stop` is such a kill. The check now waits until the file says "/" and the backup is gone (`tests/android/launch_device.py`). The full launch-device check passed with it on the tablet held sideways : its eight steps, the four cold doors painting 378 to 400 ms after the tap.
 
 Each cell's device log has one `--- adb lost` line, at the same moment for both emulators (14:37:53 and 15:28:55 UTC; on the retry, 16:19:22 UTC). The suites went on after it and passed. words-list and words-cards passed in every cell.
 
