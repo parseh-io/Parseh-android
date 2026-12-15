@@ -7,7 +7,7 @@ plugins {
 }
 
 val lock = JsonSlurper().parse(rootProject.file("parseh.lock")) as Map<*, *>
-val buildNumber = 8
+val buildNumber = 9
 // The app's translator (docs/translator.md): ONNX Runtime's official Android library, from Maven Central.
 val onnxRuntime = "1.32.0"
 val checkout = providers.gradleProperty("parsehCheckout")

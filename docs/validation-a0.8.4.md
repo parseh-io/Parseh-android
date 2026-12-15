@@ -1,6 +1,10 @@
 # Android validation for a0.8.4
 
-This round rehearses the app on Parseh's unpublished a0.8.4 before Parseh is published. It also adds two device checks for what a0.8.4 asks of the app. Nothing is pinned yet: the pin waits for the published Parseh a0.8.4. Every result below is from Google's Android 16 x86-64 emulator (API 36, emulator 37.3.10, software graphics), not from a phone.
+This round brings the app up to Parseh a0.8.4. It adds two device checks for what a0.8.4 asks of the app. Build 9 pins the published Parseh a0.8.4 (see [The pin](#the-pin-build-9)). The sections after it record the checks of the unpublished candidates. Every result below is from Google's Android 16 x86-64 emulator (API 36, emulator 37.3.10, software graphics), not from a phone.
+
+## The pin (build 9)
+
+Build 9 pins the published Parseh a0.8.4: release commit `f90e8acdb7f322b43322fb7981f9b2e555190363`, zip SHA-256 `f39ce7b566db24f20160893188770a93dac91b717350b4f40fb9234fb68041eb`, 25,799,339 bytes. The zip was fetched from the release's assets with curl, passed `sha256sum --check --strict` against GitHub's sidecar, and holds `VERSION` a0.8.4. The same digest is in `parseh.lock`. Its `.parseh-release.json` names the release commit and 1,400 files. `tools/payload.py --variant release` verified the sidecar against the lock and staged the zip. Since rc2 (`ae4ff843`), Parseh's release commit changes only the release's date, in the changelog and the guide's What's new. The build number in `app/build.gradle.kts` is 9, and the local tag is `android-a0.8.4-9`. The wheelhouse stayed at wheels-cp312-1.
 
 ## The first candidate (a0.8.4-rc1)
 
