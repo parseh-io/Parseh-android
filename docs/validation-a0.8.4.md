@@ -6,6 +6,23 @@ This round brings the app up to Parseh a0.8.4. It adds two device checks for wha
 
 Build 9 pins the published Parseh a0.8.4: release commit `f90e8acdb7f322b43322fb7981f9b2e555190363`, zip SHA-256 `f39ce7b566db24f20160893188770a93dac91b717350b4f40fb9234fb68041eb`, 25,799,339 bytes. The zip was fetched from the release's assets with curl, passed `sha256sum --check --strict` against GitHub's sidecar, and holds `VERSION` a0.8.4. The same digest is in `parseh.lock`. Its `.parseh-release.json` names the release commit and 1,400 files. `tools/payload.py --variant release` verified the sidecar against the lock and staged the zip. Since rc2 (`ae4ff843`), Parseh's release commit changes only the release's date, in the changelog and the guide's What's new. The build number in `app/build.gradle.kts` is 9, and the local tag is `android-a0.8.4-9`. The wheelhouse stayed at wheels-cp312-1.
 
+## The release check (build 9)
+
+`tools/release-check.sh android-a0.8.4-9` ran in full on 15 December 2026, from 19:36 UTC, on the tagged commit `26c2721f4e370bdf1399aff2eeba9ca3563bb7f9`, with its emulators on ports 5564 and 5566 (`PARSEH_CHECK_PORTS`). One cell was lost to adb, and it alone was rerun with `--retry`, which finished at 22:05 UTC.
+
+| Item | Result |
+|---|---|
+| Unsigned release APK | 261,166,689 bytes, SHA-256 `935b4dee011146afa832acf44a68d6a2375e8620e018f6053f56417ab39b9049` |
+| Debug APK | 262,260,308 bytes, SHA-256 `c83f195159c53f32cd2c0d1e7df33bb036c5fc082fc57793ab0bd9956e19bf89` |
+| Host checks | Unit tests, the translator against the reference, interrupted private-tree update, payload against the release checksum, 16 KB zip alignment, 16 KB ELF alignment, release identity: pass |
+| Pixel 7 upright | Pass on `--retry`, 94 checks. The first attempt was lost to adb at 19:43:18 UTC in the locked individual fetch: `adb shell dumpsys power` exited 255, and the device log runs normally up to two seconds before. Its logs are in `cells/attempt-1/`. |
+| Pixel Tablet upright | Pass, 94 checks |
+| Pixel 7 sideways | Pass, 96 checks, notifications denied, export recovery included |
+| Pixel Tablet sideways | Pass, 94 checks, launch-device with the mended wait included |
+| `record.json` | Written: `result` pass, the commit above, the unsigned SHA-256 above, payload `f39ce7b5…` |
+
+Every cell's device log has one `--- adb lost` line, after which the suites went on and passed, except the first phone upright attempt above. words-list measured every Words sheet's last buttons above the gesture bar in every cell: 877 against 891 and 374 against 388 on the phone, 1,234 against 1,248 and 754 against 768 on the tablet.
+
 ## The first candidate (a0.8.4-rc1)
 
 Parseh built `parseh-a0.8.4-rc1.zip` with `lib/release.py build --tag a0.8.4-rc1` at commit `b1491b63fc7c58a1984773fde80f607fcc2c2a7a`, which was not pushed. The zip holds 1,398 files in 25,593,500 bytes, with SHA-256 `45bd3cb257bb8c43fee52b9d73aae2b4e717d6e839d443f6e7596888b3a6e9a5`. Its folder and manifest say `a0.8.4-rc1`, and its `VERSION` says `a0.8.4`.
