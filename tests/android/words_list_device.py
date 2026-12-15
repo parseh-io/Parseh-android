@@ -99,15 +99,30 @@ def typed(target, text):
 
 def sheet(target, page, opener, selector, low, name):
     """A sheet opened by a touch: its buttons' bottoms against the gesture bar's top (into `low`), then Android's
-    back closes it with the page staying."""
+    back closes it with the page staying.
+
+    What is drawn is measured: a sheet's body that scrolls is scrolled to its end first, and a control is cut to the
+    boxes that clip it. Held sideways, the filters' last selects lie past the body's foot, hidden by its clip and
+    reached by scrolling; drawn, they end above the bar."""
     path = page.js("location.pathname")
     screen_tap(target, page, opener)
     visible(page, selector, 15)
     time.sleep(.6)          # the sheet slides in
-    geo = page.js(f"""(() => {{ const nav = {NAV};
+    page.js(f"""[...document.querySelectorAll('{selector}, {selector} *')].filter(e =>
+        /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight)
+        .forEach(e => {{ e.scrollTop = e.scrollHeight; }}); true""")
+    time.sleep(.3)
+    geo = page.js(f"""(() => {{ const nav = {NAV}, root = document.querySelector('{selector}');
+        // only the sheet's own boxes clip: the page behind it does not hide what the sheet draws
+        const drawn = e => {{ let bottom = e.getBoundingClientRect().bottom, top = e.getBoundingClientRect().top;
+          for (let a = e.parentElement; a && root.contains(a) && a !== root; a = a.parentElement) {{
+            if (/hidden|auto|scroll|clip/.test(getComputedStyle(a).overflowY)) {{
+              const r = a.getBoundingClientRect(); bottom = Math.min(bottom, r.bottom); top = Math.max(top, r.top); }}
+          }}
+          return bottom > top ? bottom : null; }};
         const b = [...document.querySelectorAll('{selector} button, {selector} select, {selector} input')]
-          .filter(e => e.getClientRects().length).map(e => [e.textContent.trim().slice(0, 30) || e.tagName,
-            Math.round(e.getBoundingClientRect().bottom)]);
+          .filter(e => e.getClientRects().length && drawn(e) !== null)
+          .map(e => [e.textContent.trim().slice(0, 30) || e.tagName, Math.round(drawn(e))]);
         return {{nav: Math.round(nav), buttons: b}}; }})()""")
     under = [b for b in geo["buttons"] if b[1] > geo["nav"]]
     print(f"{name} sheet: gesture bar from {geo['nav']} px, buttons end at {geo['buttons']}", flush=True)

@@ -118,9 +118,20 @@ def drawing(page, spec, stale=False):
         if stale:
             page.cdp("Fetch.disable")
 
+    # The live drawing once it has stayed the same for a second: a page adds to it what comes after its own answer
+    # (the Words list's "no pack here or on <computer>" waits for the take bar's requests), and the last-known copy
+    # kept the page as it was left, with those additions.
+    seen = {}
+
     def live():
         row = page.js(content)
-        return row and not row["stale"] and not row["inert"] and row
+        if not (row and not row["stale"] and not row["inert"]):
+            seen.clear()
+            return None
+        if seen.get("row") != row:
+            seen.update(row=row, since=time.monotonic())
+            return None
+        return row if time.monotonic() - seen["since"] >= 1 else None
 
     now = until(path + " live drawing", live, 90)
     if stale:
