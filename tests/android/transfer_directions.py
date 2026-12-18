@@ -50,6 +50,26 @@ def locked(target, host, sha, journal, denied, label, expected=None):
     return duration
 
 
+def after_wake(page, path):
+    """A request just after the screen comes back. Since a0.8.5 an open shelf looks at its stamp when it is shown
+    again and reloads itself when the shelf moved, as it has after a fetch (Parseh's lib/parseh.js shelfWatch): a
+    request in flight across that reload is cut ("Failed to fetch"). It is asked again once the page is back."""
+    for attempt in range(4):
+        try:
+            return page.api(path)
+        except RuntimeError as e:
+            if "Failed to fetch" not in str(e) or attempt == 3:
+                raise
+            print(f"the page reloaded itself on being shown again; asking {path} again", flush=True)
+            time.sleep(2)
+            def back_again():
+                try:
+                    return page.js("document.readyState === 'complete' && !!window.ParsehPage")
+                except RuntimeError:
+                    return False
+            until("the page back after its reload", back_again, 30)
+
+
 def fetch_one(target, page, host, peer, denied):
     # Let the normal shelf exchange obtain only the inventory for this film.
     page.api("/m/holds/api/light", {"kinds": {"video": True}})
@@ -70,7 +90,7 @@ def fetch_one(target, page, host, peer, denied):
     duration = locked(target, host, sha, "chunks.jsonl", denied, "individual fetch",
                       ("Parseh is fetching a file from ", r"^(Receiving|Saving) " + name))
     check_files(target, files)
-    assert any(f["inner"] == "media.mp4" and f["here"] for f in page.api(path)["files"])
+    assert any(f["inner"] == "media.mp4" and f["here"] for f in after_wake(page, path)["files"])
     page.api("/m/holds/api/light", {"kinds": {"video": False}})
     print(f"PASS: requested a single omitted heavy file, fetched {SIZE} verified bytes under its "
           f"foreground service, still exchanging at {duration:.1f}s locked", flush=True)
