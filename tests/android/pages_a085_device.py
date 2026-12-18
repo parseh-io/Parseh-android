@@ -63,6 +63,24 @@ def bars(target, page):
     bar_says(page, "/words/fa-en/study", lambda t: t in ("Study", "Cram"))
 
 
+FOUND = []        # what Android's back does wrong, said at the end so the parts after it still run
+
+
+def back_closes(target, page, what, opened, path_of="location.pathname + location.search"):
+    path = page.js(path_of)
+    back(target)
+    deadline = time.time() + 5
+    while time.time() < deadline and page.js(f"!!document.querySelector('{opened}')"):
+        time.sleep(.2)
+    still, now = page.js(f"!!document.querySelector('{opened}')"), page.js(path_of)
+    if still or now != path:
+        FOUND.append(f"Android's back on {what}: {'still open' if still else 'closed'}, the page {now!r} (was {path!r})")
+        print("FAIL: " + FOUND[-1], flush=True)
+        return False
+    print(f"PASS: Android's back closes {what}, {path} staying", flush=True)
+    return True
+
+
 def line(target, page):
     until("an exercise with its line", lambda: page.js(
         "!!document.querySelector('#study-stage [data-wd-line] .wd-lw') && !!document.querySelector('.wd-sound-switch')"), 30)
@@ -86,7 +104,6 @@ def line(target, page):
 
     # a marked word's sheet of readings
     assert page.js("!!document.querySelector('#study-stage [data-wd-line] .wd-lw-more')"), page.js(text)
-    path = page.js("location.pathname + location.search")
     screen_tap(target, page, "#study-stage [data-wd-line] .wd-lw-more")
     visible(page, ".wd-line-pop", 10)
     time.sleep(.4)
@@ -97,15 +114,7 @@ def line(target, page):
     print(f"the readings' sheet: {geo}", flush=True)
     assert geo["left"] >= 0 and geo["right"] <= geo["width"] and geo["top"] >= 0 and geo["bottom"] <= geo["nav"], geo
     print("PASS: a marked word, touched, opens its readings inside the screen and above the gesture bar", flush=True)
-    back(target)
-    deadline = time.time() + 5
-    while time.time() < deadline and page.js("!!document.querySelector('.wd-line-pop')"):
-        time.sleep(.2)
-    now = page.js("location.pathname + location.search")
-    still = page.js("!!document.querySelector('.wd-line-pop')")
-    assert not still and now == path, f"Android's back: the readings' sheet {'still open' if still else 'closed'}, " \
-                                      f"the page {now!r} (was {path!r})"
-    print(f"PASS: Android's back closes the readings' sheet, {path} staying", flush=True)
+    back_closes(target, page, "a word's readings in the study page's line", ".wd-line-pop")
 
 
 def vocab(target, page, where, group, words, ready):
@@ -145,15 +154,10 @@ def vocab(target, page, where, group, words, ready):
     assert geo["sheet"] and geo["last"] <= geo["nav"], geo
     print(f"PASS: {where}: «Vocabulary» first in the ⚙ panel's first theme; its sheet holds {geo['words']} words, "
           f"the last ending at {geo['last']} above the gesture bar from {geo['nav']}", flush=True)
-    path = page.js("location.pathname")
-    back(target)
-    deadline = time.time() + 5
-    while time.time() < deadline and page.js(f"!!document.querySelector('{opened}')"):
-        time.sleep(.2)
-    still, now = page.js(f"!!document.querySelector('{opened}')"), page.js("location.pathname")
-    assert not still and now == path, f"{where}: Android's back: the list {'still up' if still else 'down'}, " \
-                                      f"the page {now!r} (was {path!r})"
-    print(f"PASS: {where}: Android's back takes the list down, the page staying", flush=True)
+    if not back_closes(target, page, f"the Vocabulary list of {where}", opened, "location.pathname"):
+        page.goto(where)
+        until(f"{where} ready", lambda: page.js(ready), 60)
+        time.sleep(.8)
     # again, and a word
     screen_tap(target, page, gear)
     until("the ⚙ panel", lambda: page.js("!!document.querySelector('.pg-panel:not([hidden]), .pg-sheet:not([hidden])')"), 10)
@@ -193,4 +197,5 @@ def run(target, page, stack, apk, tmp, checkout):
           " && document.querySelectorAll('#segs .seg .w').length > 0)")
     for name in ("translit", "vocab"):
         shutil.rmtree(tmp / name, ignore_errors=True)
+    assert not FOUND, FOUND
     print("PASS: a0.8.5's pages on the device", flush=True)
