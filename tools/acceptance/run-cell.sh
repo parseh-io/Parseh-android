@@ -34,7 +34,7 @@ fi
 if [[ "${DENY_NOTIFICATIONS:-false}" == true ]]; then
     "${suite[@]}" --only export-recovery || result=1
 fi
-for check in words-device words-readings words-after words-list words-cards sync-device launch-device; do
+for check in words-device words-readings words-after words-list words-cards a085-pages sync-device launch-device; do
     "${suite[@]}" --only "$check" || result=1
 done
 exit "$result"

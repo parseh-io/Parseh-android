@@ -77,7 +77,7 @@ def mark(page, expression):
 def answered(target, page):
     """A fresh study page, nothing of the live reading before the answer, then a wrong answer by real touches."""
     page.goto(PAIR + "study")
-    one_bar(page, "Words · Italian")
+    one_bar(page, "Study")
     ex = until("an exercise", lambda: page.js("window.ParsehWords?.study?.current()"), 30)
     time.sleep(.5)
     assert not page.js("!!document.querySelector('[data-wd-live]')"), "a live reading's button before the answer"

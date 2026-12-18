@@ -436,7 +436,7 @@ def run():
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
     parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive", "answers", "work-cards",
                                         "words-device", "words-readings", "words-after", "words-list", "words-cards", "sync-device",
-                                        "launch-device"])
+                                        "launch-device", "a085-pages"])
     parser.add_argument("--away-minutes", type=float, default=10,
                         help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
@@ -499,6 +499,9 @@ def run():
         if args.only == "words-cards":
             from words_cards_device import run as words_cards
             return words_cards(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
+        if args.only == "a085-pages":
+            from pages_a085_device import run as pages_a085
+            return pages_a085(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
         if args.only == "sync-device":
             from sync_device import run as sync
             return sync(target, page, stack, args.app, tmp)

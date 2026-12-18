@@ -129,9 +129,9 @@ def contrast(page, selector):
 def study(page):
     page.api("/words/api/settings", {"code": "it", "gloss": "en", "changes": {"direction": "production"}})
     page.goto(PAIR + "word/forno")
-    one_bar(page, "Words · Italian")
+    one_bar(page, "forno")          # a0.8.5: a word's page is named by its word, studying by "Study"
     page.goto(PAIR + "study?topic=noun.artifact", PAIR + "study")
-    one_bar(page, "Words · Italian")
+    one_bar(page, "Study")
     assert visible(page, "[data-wd-machine-go]") == "Show a machine’s reading"
     ex = page.js("ParsehWords.study.current()")
     assert ex["unit"] == "forno" and ex["form"] == 1 and ex["machine"]["when"] == "now", ex

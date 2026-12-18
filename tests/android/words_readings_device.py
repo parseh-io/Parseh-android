@@ -61,7 +61,7 @@ def run(target, page, stack, apk, tmp, checkout):
     print("Pair page's card:", card, flush=True)
     page.api("/words/api/settings", {"code": "it", "gloss": "en", "changes": {"direction": "production"}})
     page.goto(PAIR + "study?topic=noun.artifact", PAIR + "study")
-    one_bar(page, "Words · Italian")
+    one_bar(page, "Study")
     ex = page.js("ParsehWords.study.current()")
     assert ex["unit"] == "forno" and ex["machine"]["stored"] == LINE, ex
     click(page, "[data-wd-machine-go]")

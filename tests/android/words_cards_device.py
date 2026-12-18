@@ -51,6 +51,26 @@ def fresh(target, stack, tree, folders=("corpus", "dict", "arasaac", "words")):
     return page
 
 
+def met_elsewhere(checkout, tree, word, others):
+    """a0.8.5 draws the next new word at random, a commoner one likelier: the pack's other words are met, due far
+    ahead, so `word` is the one new word (as Parseh's tests/words_picture_open.mjs does since a0.8.5)."""
+    sched = tree / "words/fa-en/schedule"
+    sched.mkdir(parents=True, exist_ok=True)
+    names = subprocess.run([sys.executable, "-B", "-c", "import json, sys; sys.path.insert(0, 'lib'); import wordstore;"
+                            " print(json.dumps([wordstore.file_of(k) for k in sys.argv[1:]]))", *others],
+                           cwd=checkout, check=True, capture_output=True, text=True,
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).stdout
+    old = "2026-01-10T09:00:00+00:00"
+    for key, name in zip(others, json.loads(names)):
+        assert key != word
+        (sched / name).write_text(json.dumps({
+            "head": key, "trans": "", "level": 1, "rank": 40, "introduced": old,
+            "state": {"state": "review", "due": "2099-01-01T09:00:00+00:00", "step": 0, "interval": 40, "ease": 2.5,
+                      "reps": 6, "lapses": 0, "last_review": old},
+            "history": [{"at": old, "rating": "good", "result": "right", "before": "review", "form": 2, "ref": "",
+                         "trans": ""}]}, ensure_ascii=False), encoding="utf-8")
+
+
 def settings(page, changes):
     page.api("/words/api/settings", {"code": "fa", "gloss": "en", "changes": changes})
 
@@ -88,7 +108,8 @@ def check(target, page):
 def picture(target, stack, tmp, checkout):
     tree = tmp / "picture"
     harness(checkout, "tests/words_picture_harness.py", "build", tree)
-    page = fresh(target, stack, tree, ("corpus", "dict", "arasaac"))
+    met_elsewhere(checkout, tree, "داخل", ["بیرون", "بالا", "پایین", "کنار", "جلو", "پشت", "میان"])
+    page = fresh(target, stack, tree, ("corpus", "dict", "arasaac", "words"))
     types = ['meaning', 'bank', 'typed', 'build', 'whole', 'word', 'word_meaning', 'picture_word', 'picture_choice',
              'picture_name', 'match', 'match_pictures']
     settings(page, {"types_off": [t for t in types if t != "picture_choice"], "direction": "production"})
