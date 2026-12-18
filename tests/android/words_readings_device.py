@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 from acceptance import APP, pair_partner, start_partner, until
-from words_device import PAIR, QUERY, click, one_bar, visible
+from words_device import PAIR, QUERY, click, one_bar, only_new, visible
 
 LINE = "THE COMPUTER'S READING OF THE OVEN SENTENCE"
 
@@ -60,6 +60,7 @@ def run(target, page, stack, apk, tmp, checkout):
     assert not page.js("!!document.querySelector('[data-wd-machine-make]')"), "the device offers to make readings"
     print("Pair page's card:", card, flush=True)
     page.api("/words/api/settings", {"code": "it", "gloss": "en", "changes": {"direction": "production"}})
+    only_new(target)
     page.goto(PAIR + "study?topic=noun.artifact", PAIR + "study")
     one_bar(page, "Study")
     ex = page.js("ParsehWords.study.current()")

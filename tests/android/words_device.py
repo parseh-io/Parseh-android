@@ -17,6 +17,27 @@ QUERY = "?code=it&gloss=en"
 STORE = "no_backup/parseh"
 
 
+def only_new(target, word="forno", others=("riva",)):
+    """a0.8.5 draws the next new word at random: the pack's other new words are met, due far ahead, so `word` is the
+    one drawn (as Parseh's own suites do since a0.8.5)."""
+    import io
+    old = "2026-01-10T09:00:00+00:00"
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for key in others:
+            assert key != word and key.isascii()
+            body = json.dumps({"head": key, "trans": "", "level": 1, "rank": 40, "introduced": old,
+                               "state": {"state": "review", "due": "2099-01-01T09:00:00+00:00", "step": 0,
+                                         "interval": 40, "ease": 2.5, "reps": 6, "lapses": 0, "last_review": old},
+                               "history": [{"at": old, "rating": "good", "result": "right", "before": "review",
+                                            "form": 2, "ref": "", "trans": ""}]}).encode()
+            info = tarfile.TarInfo(f"words/it-en/schedule/{key}.json")
+            info.size, info.mtime = len(body), int(time.time())
+            tar.addfile(info, io.BytesIO(body))
+    subprocess.run(["adb", "-s", target.serial, "shell", "-T", "run-as", APP, "tar", "-xf", "-", "-C", STORE],
+                   input=data.getvalue(), check=True, timeout=60)
+
+
 def one_bar(page, title=None):
     """Check the visible bar, including late-drawn bars in the editor and the add flows."""
     until("app bar on " + page.js("location.pathname"), lambda: page.js("!!document.querySelector('.dk-bar')"))
@@ -315,6 +336,7 @@ def run(target, page, stack, apk, tmp, checkout):
         click(page, "[data-wd-mach-get]")
         click(page, "[data-wd-mach-go]")
         until("Italian translator installed", lambda: state()["machine"]["have"], 240)
+    only_new(target)
     line, sentence = study(page)
     sync()
     storage(target, tree, line, sentence)
