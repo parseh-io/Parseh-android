@@ -82,7 +82,7 @@ def study(page):
 
 def cloud(page):
     return until("the cloud", lambda: page.js(f"""(() => {{ const c = document.querySelector('{CLOUD}');
-        if (!c || !c.querySelector('[data-wd-entry], [data-wd-cloud-closed], [data-wd-cloud-none]')) return null;
+        if (!c || !c.querySelector('[data-wd-entry], [data-wd-cloud-closed], [data-wd-cloud-none], [data-wd-cloud-noown], [data-wd-cloud-listed]')) return null;
         const e = c.querySelector('[data-wd-entry]'), r = c.getBoundingClientRect();
         return {{text: c.innerText.replace(/\\s+/g, ' ').trim(), head: e?.querySelector('.wd-cloud-word')?.innerText.trim(),
           means: [...(e?.querySelectorAll('.wd-cloud-means li') || [])].map(x => x.innerText.trim()),
@@ -144,7 +144,10 @@ def ezafe(target, stack, tmp, checkout):
     assert ex["form"] == 1 and ex["sentence_view"]["text"] == "کتاب من با حرفِ بزرگ شروع می‌شود.", ex.get("form")
     line = "document.querySelector('#study-stage .ex-said.ex-card-transliteration').textContent.trim()"
     before = page.js(line)
-    assert before == "ketāb man bā ___ bozorg šoru' mi-šavad.", before
+    # since a0.8.5 the parse's ezafe in the pack's table is said too, as a guess: ketāb-e man (Parseh's
+    # tests/app_words_ezafe.mjs; the owner's yes of 2026-12-21); the written one stays harf-e
+    assert before == "ketāb-e man bā ___ bozorg šoru' mi-šavad.", before
+    assert page.js("!!document.querySelector('#study-stage .ex-card-transliteration [data-wd-guess]')"), "ketāb-e not a guess"
     screen_tap(target, page, "#study-stage .ex-blank")
     screen_tap(target, page, mark(page, "[...document.querySelectorAll('button')].find(b => b.getClientRects().length"
                                         " && !b.closest('.ex-bank') && b.textContent.trim() === 'حرف')"))
@@ -152,7 +155,7 @@ def ezafe(target, stack, tmp, checkout):
     until("the line whole", lambda: page.js(
         "document.querySelector('#study-stage .ex-card-transliteration').hasAttribute('data-wd-translit-after')"), 10)
     after = page.js(line)
-    assert verdict.startswith("Right") and after == "ketāb man bā harf-e bozorg šoru' mi-šavad.", (verdict, after)
+    assert verdict.startswith("Right") and after == "ketāb-e man bā harf-e bozorg šoru' mi-šavad.", (verdict, after)
     print(f"PASS: the Persian line before: {before!r}; the blank filled by touches, after: {after!r}", flush=True)
 
 
@@ -197,8 +200,21 @@ def compound(target, stack, tmp, checkout):
     verdict = check(target, page)
     assert verdict.startswith("Right"), verdict
     screen_tap(target, page, mark(page, "document.querySelectorAll('#study-stage .wd-help')[1]"))
-    opened = cloud(page)
-    assert opened["head"] == "سفارش دادن", opened
+    try:
+        opened = cloud(page)
+    except AssertionError:
+        # what the touch met: the piece, or something drawn over it
+        print("the touch on دادم met:", page.js("""(() => { const e = document.querySelector('[data-t]'), r = e.getBoundingClientRect();
+            const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return {piece: [Math.round(r.top), Math.round(r.bottom)], at: at ? at.outerHTML.slice(0, 160) : null,
+                    expanded: e.getAttribute('aria-expanded'), clouds: document.querySelectorAll('[data-wd-cloud]').length,
+                    cloud: (document.querySelector('[data-wd-cloud]') || {}).outerHTML?.slice(0, 600),
+                    says: (document.querySelector('.wd-help-says') || {}).outerHTML?.slice(0, 300),
+                    inner: innerHeight}; })()"""), flush=True)
+        raise
+    # since a0.8.5 a piece with no translation of its own says so and names its compound (data-wd-cloud-noown)
+    print(f"دادم's cloud after the answer: {opened['text'][:200]!r}", flush=True)
+    assert opened["head"] == "سفارش دادن" or "سفارش دادن" in opened["text"], opened
     pieces = page.js("[...document.querySelectorAll('#study-stage .wd-help')].map(h => h.getAttribute('aria-expanded'))")
     assert pieces == ["true", "true"], pieces
     closed_by_back(target, page, "the compound")

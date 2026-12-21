@@ -373,7 +373,9 @@ def run(target, page, stack, apk, tmp, checkout):
           and page.js("window.ParsehWords?.study?.current()"), 20)
     ex = page.js("ParsehWords.study.current()")
     line = page.js("document.body.innerText.match(/Studying[^\\n]*/)?.[0]")
-    assert ex["unit"].split("|")[0] == first["key"] and line == "Studying: your set Colours.", (ex["unit"], line)
+    # a0.8.5 adds the choice's count to the line ("Studying: your set Colours: 1 word.")
+    assert ex["unit"].split("|")[0] == first["key"] and re.fullmatch(r"Studying: your set Colours(: [^.]+)?\.", line), \
+        (ex["unit"], line)
     print(f"PASS: Study: {line} The first word is {first['key']}, the first put in", flush=True)
 
     # 7. The fill-in on a phone: the bank's line, the blank by touches, the translation once.
