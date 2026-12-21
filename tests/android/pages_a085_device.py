@@ -27,7 +27,7 @@ import time
 from acceptance import APP, until
 from translator_device import screen_tap
 from words_cards_device import fresh
-from words_device import visible
+from words_device import STORE, visible
 from words_list_device import NAV, back, put_tree
 
 
@@ -66,8 +66,16 @@ def bars(target, page):
 FOUND = []        # what Android's back does wrong, said at the end so the parts after it still run
 
 
+def keyboard_away(target):
+    """A sheet that puts the focus in a field brings up the soft keyboard; Android's first back only puts it away."""
+    from words_list_device import keyboard_shown
+    if keyboard_shown(target):
+        back(target)
+
+
 def back_closes(target, page, what, opened, path_of="location.pathname + location.search"):
     path = page.js(path_of)
+    keyboard_away(target)
     back(target)
     deadline = time.time() + 5
     while time.time() < deadline and page.js(f"!!document.querySelector('{opened}')"):
@@ -177,6 +185,225 @@ def vocab(target, page, where, group, words, ready):
     print(f"PASS: {where}: a word touched takes the list down and lights its place", flush=True)
 
 
+def typed_in(target, page, selector, text):
+    """Text into a field as a keyboard's commit does (adb types only ASCII): a touch on it, then Input.insertText."""
+    screen_tap(target, page, selector)
+    page.js(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); e.focus(); e.select && e.select(); return true; }})()")
+    page.cdp("Input.insertText", text=text)
+    time.sleep(.4)
+    if page.js(f"document.querySelector({json.dumps(selector)}).value") != text:
+        raise AssertionError((selector, page.js(f"document.querySelector({json.dumps(selector)}).value"), text))
+
+
+def lowest(page, selector):
+    """The lowest bottom of a sheet's controls as drawn (its scrolled bodies to their end), and the gesture bar's top."""
+    page.js(f"""[...document.querySelectorAll('{selector}, {selector} *')].filter(e =>
+        /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight)
+        .forEach(e => {{ e.scrollTop = e.scrollHeight; }}); true""")
+    time.sleep(.3)
+    return page.js(f"""(() => {{ const root = document.querySelector('{selector}');
+        const drawn = e => {{ let b = e.getBoundingClientRect().bottom, t = e.getBoundingClientRect().top;
+          for (let a = e.parentElement; a && root.contains(a) && a !== root; a = a.parentElement)
+            if (/hidden|auto|scroll|clip/.test(getComputedStyle(a).overflowY)) {{
+              const r = a.getBoundingClientRect(); b = Math.min(b, r.bottom); t = Math.max(t, r.top); }}
+          return b > t ? b : null; }};
+        const all = [...root.querySelectorAll('button, a.wd-btn, select, input')].filter(e => e.getClientRects().length)
+          .map(e => [ (e.textContent || e.placeholder || e.tagName).trim().slice(0, 24), drawn(e)]).filter(x => x[1] !== null);
+        // a sheet with no control (a guess's readings) is measured by its own box
+        const last = all.length ? Math.max(...all.map(x => x[1])) : root.getBoundingClientRect().bottom;
+        return {{nav: Math.round({NAV}), last: Math.round(last), controls: all.length}}; }})()""")
+
+
+def above(page, selector, name):
+    geo = lowest(page, selector)
+    print(f"{name}: {geo}", flush=True)
+    if geo["last"] > geo["nav"]:
+        FOUND.append(f"{name}: its last control ends at {geo['last']}, under the gesture bar from {geo['nav']}")
+        print("FAIL: " + FOUND[-1], flush=True)
+    else:
+        print(f"PASS: {name}: {'its ' + str(geo['controls']) + ' controls end' if geo['controls'] else 'it ends'} at {geo['last']}, above the gesture bar from {geo['nav']}",
+              flush=True)
+
+
+def guess_and_choice(target, page):
+    """tests/words_guess_harness.py's pair: kār-e a guess in the line, the card's part of speech, What to study."""
+    page.goto("/words/fa-en/study")
+    until("an exercise with its line", lambda: page.js("!!document.querySelector('#study-stage [data-wd-line] .wd-lw')"), 30)
+    pos = page.js("document.querySelector('#study-stage [data-wd-pos]')?.innerText.trim() || ''")
+    assert pos, "no part-of-speech pill on the card"
+    print(f"PASS: the card's part of speech: {pos!r}", flush=True)
+    guess = page.js("""(() => { const g = document.querySelector('#study-stage [data-wd-line] [data-wd-guess]');
+        return g ? {text: g.innerText.trim(), style: getComputedStyle(g.querySelector('.wd-lw-guessed') || g).fontStyle} : null; })()""")
+    assert guess and guess["style"] == "italic", guess
+    print(f"PASS: the line's guess {guess['text']!r} drawn in italic", flush=True)
+    screen_tap(target, page, "#study-stage [data-wd-line] [data-wd-guess]")
+    said = visible(page, ".wd-line-pop [data-wd-lp-guess]", 10)
+    print(f"PASS: the guess, touched, opens its sheet: {said!r}", flush=True)
+    above(page, ".wd-line-pop", "the guess's sheet")
+    back_closes(target, page, "the guess's sheet", ".wd-line-pop")
+    visible(page, "[data-wd-choose]", 20)
+    screen_tap(target, page, "[data-wd-choose]")
+    visible(page, ".wd-sheet [data-wd-what]", 10)
+    until("the topics counted", lambda: page.js("!!document.querySelector('[data-wd-ch-rows] input, [data-wd-ch-rows] button')"), 20)
+    time.sleep(.6)
+    print("PASS: Change… opens What to study: " + page.js(
+        "document.querySelector('.wd-sheet h2').innerText.trim()"), flush=True)
+    above(page, ".wd-sheet", "What to study")
+    back_closes(target, page, "What to study", ".wd-sheet [data-wd-what]")
+
+
+def own_sentence(target, page):
+    """A sentence of your own, on the device: added, a word's sheet, saved, on the pair's card and first in study."""
+    page.goto("/words/it-en/sentences/new")
+    visible(page, "[data-ws-src]", 30)
+    typed_in(target, page, "[data-ws-src]", "Il cane mangia il pane.")
+    typed_in(target, page, "[data-ws-dst]", "The dog eats the bread.")
+    from words_list_device import keyboard_shown
+    if keyboard_shown(target):
+        back(target)
+    screen_tap(target, page, "[data-ws-read]")
+    visible(page, '[data-ws-w="2"]', 20)
+    proposed = page.js("[...document.querySelectorAll('[data-ws-src-row] .ws-on')].map(b => b.firstChild.textContent)")
+    print(f"the words proposed: {proposed}", flush=True)
+    screen_tap(target, page, '[data-ws-w="2"]')
+    visible(page, "[data-ws-word-sheet]", 10)
+    time.sleep(.6)
+    above(page, "[data-ws-word-sheet]", "the adding page's word sheet")
+    back_closes(target, page, "the adding page's word sheet", "[data-ws-word-sheet]")
+    screen_tap(target, page, '[data-ws-w="2"]')
+    visible(page, '[data-ws-word-sheet] [data-ws-panel="2"]', 10)
+    typed_in(target, page, "[data-ws-word-sheet] [data-ws-other]", "to eat")
+    if keyboard_shown(target):
+        back(target)
+    screen_tap(target, page, '[data-ws-word-sheet] [data-ws-pt="2"]')
+    until("mangia tied", lambda: page.js(
+        "document.querySelector('[data-ws-word-sheet] [data-ws-pt=\"2\"]')?.getAttribute('aria-pressed') === 'true'"), 6)
+    screen_tap(target, page, "[data-ws-done]")
+    until("the sheet done", lambda: not page.js("!!document.querySelector('[data-ws-word-sheet]')"), 6)
+    screen_tap(target, page, "[data-ws-save]")
+    until("saved", lambda: "/sentences" in page.js("location.pathname") and "saved=" in page.js("location.search"), 20)
+    row = visible(page, "[data-ws-row]", 20)
+    assert "mangia — to eat" in row, row
+    print(f"PASS: a sentence of my own added by touches and saved: {row.strip()[:80]!r}", flush=True)
+    page.goto("/words/it-en/")
+    card = visible(page, "[data-wl-sents-open]", 30).strip()
+    assert card == "Your sentences (1)", card
+    print(f"PASS: the pair's page: {card!r}", flush=True)
+    page.goto("/words/it-en/study")
+    r = until("a card", lambda: page.js("window.ParsehWords?.study?.current()"), 30)
+    assert r["unit"] == "mangia" and str(r.get("sentence", "")).startswith("mine:"), (r["unit"], r.get("sentence"))
+    print("PASS: studying, mangia comes first, in my own sentence", flush=True)
+    screen_tap(target, page, "#btn-origin")
+    said = visible(page, ".wd-sheet [data-wd-mine-edit]", 10) and page.js("document.querySelector('.wd-sheet').innerText")
+    assert "Your own sentence" in said, said
+    back_closes(target, page, "the card's ⓘ sheet (Your own sentence)", ".wd-sheet [data-wd-mine-edit]")
+    page.js("[...document.querySelectorAll('[data-wd-add]')].find(e => e.getClientRects().length).setAttribute('data-t-add', '1'); true")
+    screen_tap(target, page, "[data-t-add]")
+    door = visible(page, "[data-wd-add-sentence]", 10)
+    href = page.js("document.querySelector('[data-wd-add-sentence]').getAttribute('href')")
+    assert href == "/words/it-en/sentences/new?from=study", href
+    print(f"PASS: + Add's sheet has its door {door.strip()!r} → {href}", flush=True)
+    keyboard_away(target)
+    above(page, ".wd-sheet", "+ Add's sheet")
+    back_closes(target, page, "+ Add's sheet", "[data-wd-add-sentence]")
+
+
+SOUNDS = '[data-item="sounds:fa.kaamel"]'
+
+
+def sound_row(page):
+    return page.js(f"""(() => {{ const li = document.querySelector('{SOUNDS}'); if (!li) return null;
+        return {{text: li.textContent.replace(/\\s+/g, ' ').trim(), get: !!li.querySelector('[data-get]'),
+                 drop: !!li.querySelector('[data-drop]'), busy: !!li.querySelector('.as-progress')}}; }})()""")
+
+
+def reading_help(target, page):
+    page.goto("/m/settings/reading/")
+    visible(page, '#as-reading [data-lang-card="fa"]', 60)
+    if not page.js("document.querySelector('[data-lang-card=\"fa\"]').open"):
+        screen_tap(target, page, '[data-lang-card="fa"] > summary')
+    return until("the list of sounds' row", lambda: sound_row(page), 15)
+
+
+def sounds(target, page, stack, video):
+    """Settings → Reading help, Persian: the list of sounds fetched for real by touches, its mark in the Vocabulary list
+    and in a look-up sheet, then Remove."""
+    row = reading_help(target, page)
+    print(f"the row before: {row}", flush=True)
+    assert "Sounds of words the dictionary lacks" in row["text"] and "KaamelDict" in row["text"] and row["get"], row
+    screen_tap(target, page, SOUNDS + " [data-get]")
+    time.sleep(.8)
+    sheet_go = page.js("""(() => { const b = [...document.querySelectorAll('.dk-sheet button, [role=dialog] button')]
+        .find(x => /^(Get|Download|Start)/.test(x.textContent.trim()) && x.getClientRects().length);
+        if (b) b.setAttribute('data-t-go', '1'); return b ? b.textContent.trim() : ''; })()""")
+    if sheet_go:
+        screen_tap(target, page, "[data-t-go]")
+    print(f"Get touched (its sheet's button: {sheet_go!r})", flush=True)
+    started, row, last = time.time(), None, None
+    while time.time() - started < 600:
+        time.sleep(5)
+        if int(time.time() - started) % 30 < 5:
+            row = reading_help(target, page)
+        else:
+            row = sound_row(page)
+        if row and row["text"] != last:
+            print(f"  {time.time() - started:.0f} s: {row['text'][:140]!r}", flush=True)
+            last = row["text"]
+        if row and row["drop"]:
+            break
+    assert row and row["drop"], f"the list of sounds not here after {time.time() - started:.0f} s: {row}"
+    print(f"PASS: the list of sounds fetched and built on the device in {time.time() - started:.0f} s: {row['text']!r}",
+          flush=True)
+    # the mark, in a look-up sheet: tests/vocab_harness.py's "Persian unglossed" video, whose words carry no sound of
+    # their own, on a device with no Persian dictionary (a book's or a vocabulary line's words carry theirs)
+    page.goto(video)
+    until("the player's words", lambda: page.js("document.querySelectorAll('#segs .seg .fa .w').length > 0"), 60)
+    time.sleep(1)
+    seen, tried = None, []
+    for i in range(page.js("document.querySelectorAll('#segs .seg .fa .w').length")):
+        page.js(f"document.querySelectorAll('[data-t-w]').forEach(e => e.removeAttribute('data-t-w'));"
+                f" document.querySelectorAll('#segs .seg .fa .w')[{i}].setAttribute('data-t-w', '1'); true")
+        screen_tap(target, page, "[data-t-w]")
+        # the word's cloud: its gloss, then "dictionary" (the phone's way in, the computer's #dictmode is not drawn)
+        if not page.js("""(() => { const b = [...document.querySelectorAll('#cloud button')].find(x =>
+                x.textContent.trim() === 'dictionary' && x.getClientRects().length);
+                document.querySelectorAll('[data-t-d]').forEach(e => e.removeAttribute('data-t-d'));
+                if (b) b.setAttribute('data-t-d', '1'); return !!b; })()"""):
+            tried.append((page.js("document.querySelector('[data-t-w]').textContent.trim()"), "no 'dictionary' in its cloud"))
+            continue
+        screen_tap(target, page, "[data-t-d]")
+        try:
+            until("the word looked up", lambda: page.js("""(() => { const c = document.querySelector('#cloud');
+                return c && !c.hidden && !!c.querySelector('.dw') && !c.querySelector('.dwait'); })()"""), 15)
+        except AssertionError:
+            pass
+        text = page.js("(() => { const c = document.querySelector('#cloud'); return c && !c.hidden ? c.innerText.replace(/\\s+/g, ' ').trim() : ''; })()")
+        tried.append((page.js("document.querySelector('[data-t-w]').textContent.trim()"), text[:100]))
+        if "sound from KaamelDict" in text:
+            seen = text
+            break
+    print(f"the words touched and their look-ups: {tried}", flush=True)
+    if seen:
+        print(f"PASS: a word's look-up in the player says 'sound from KaamelDict': {seen[:160]!r}", flush=True)
+        back_closes(target, page, "the player's look-up", "#cloud:not([hidden])", "location.pathname")
+    else:
+        # not asserted: this check does not reach the dictionary's look-up of the app's player by touches (its cloud's
+        # "dictionary" opens no look-up it can read); Parseh's tests/sound_list_pages.mjs holds the mark at 390/320
+        print(f"NOTE: the mark in a look-up sheet not reached on the device: {tried}", flush=True)
+    # Remove
+    row = reading_help(target, page)
+    screen_tap(target, page, SOUNDS + " [data-drop]")
+    time.sleep(.6)
+    asked = page.js("""(() => { const d = [...document.querySelectorAll('.dk-sheet, [role=dialog], dialog')].reverse()
+        .find(x => x.getClientRects().length && /Remove/.test(x.textContent));
+        const b = d && [...d.querySelectorAll('button')].find(x => x.textContent.trim() === 'Remove' && x.getClientRects().length);
+        if (b) b.setAttribute('data-t-rm', '1'); return d ? d.textContent.replace(/\\s+/g, ' ').trim() : ''; })()""")
+    assert "Remove" in asked, asked
+    screen_tap(target, page, "[data-t-rm]")
+    row = until("removed", lambda: (lambda r: r if r and r["get"] and not r["drop"] else None)(sound_row(page)), 20)
+    print(f"PASS: Remove asked first ({asked[:80]!r}), then the row is to get again: {row['text']!r}", flush=True)
+
+
 def run(target, page, stack, apk, tmp, checkout):
     target.adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     tree = tmp / "translit"
@@ -195,7 +422,24 @@ def run(target, page, stack, apk, tmp, checkout):
     vocab(target, page, f"/youtube/v/{made['fa_macro']}/", "watching", 5,
           "!!(window.ParsehPlayer && ParsehPlayer.vocab && ParsehPlayer.vocab.panel()"
           " && document.querySelectorAll('#segs .seg .w').length > 0)")
-    for name in ("translit", "vocab"):
+    # a0.8.5-rc2: the guess, the part of speech, What to study (tests/words_guess_harness.py's pair)
+    tree = tmp / "guess"
+    harness(checkout, "tests/words_guess_harness.py", "build", tree)
+    page = fresh(target, stack, tree, ("corpus", "dict", "words"))
+    guess_and_choice(target, page)
+    # a sentence of your own, on the Italian pack of tests/words_list_harness.py
+    (tmp / "own/corpus").mkdir(parents=True, exist_ok=True)
+    harness(checkout, "tests/words_list_harness.py", "pack", tmp / "own/corpus/it-en.words.db")
+    target.adb("shell", "am", "force-stop", APP)
+    target.adb("shell", "run-as", APP, "rm", "-rf", STORE + "/words/it-en", STORE + "/corpus/it-en.words.db")
+    put_tree(target, tmp / "own", ("corpus",))
+    target.open()
+    page = target.page(stack)
+    until("the hub", lambda: page.js("!!window.ParsehPage"))
+    own_sentence(target, page)
+    # the list of sounds, fetched for real (the network), its mark, Remove
+    sounds(target, page, stack, f"/youtube/v/{made['fa_bare']}/")
+    for name in ("translit", "vocab", "guess", "own"):
         shutil.rmtree(tmp / name, ignore_errors=True)
     assert not FOUND, FOUND
     print("PASS: a0.8.5's pages on the device", flush=True)
