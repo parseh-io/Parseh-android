@@ -252,6 +252,27 @@ def guess_and_choice(target, page):
     back_closes(target, page, "What to study", ".wd-sheet [data-wd-what]")
 
 
+def folds_clear(page):
+    """a0.8.5-rc3: on a phone an opened fold on the pair's page keeps its first line clear of its title."""
+    page.js("window.scrollTo(0, 0); true")
+    geo = until("the pair's folds", lambda: page.js("""(() => {
+      const fs = [...document.querySelectorAll('.wd-fold')].filter(f => f.getClientRects().length);
+      if (!fs.length) return null;
+      fs.forEach(f => { f.open = true; });
+      return fs.map(f => {
+        const sum = f.querySelector(':scope > summary'), b = sum.getBoundingClientRect().bottom;
+        const first = [...f.children].find(c => c !== sum && c.getClientRects().length && c.textContent.trim());
+        return {title: sum.textContent.trim().slice(0, 40), sb: b, ft: first ? first.getBoundingClientRect().top : null};
+      });
+    })()"""), 20)
+    assert page.js("document.documentElement.dataset.mode") == "mobile", page.js("document.documentElement.dataset.mode")
+    under = [g for g in geo if g["ft"] is not None and g["ft"] < g["sb"] - 0.5]
+    assert not under, under
+    print(f"PASS: the pair's page, {len(geo)} folds opened, each first line below its title: "
+          + "; ".join(f"{g['title']!r} {g['sb']:.0f}→{g['ft'] if g['ft'] is None else round(g['ft'])}" for g in geo),
+          flush=True)
+
+
 def own_sentence(target, page):
     """A sentence of your own, on the device: added, a word's sheet, saved, on the pair's card and first in study."""
     page.goto("/words/it-en/sentences/new")
@@ -289,6 +310,7 @@ def own_sentence(target, page):
     card = visible(page, "[data-wl-sents-open]", 30).strip()
     assert card == "Your sentences (1)", card
     print(f"PASS: the pair's page: {card!r}", flush=True)
+    folds_clear(page)
     page.goto("/words/it-en/study")
     r = until("a card", lambda: page.js("window.ParsehWords?.study?.current()"), 30)
     assert r["unit"] == "mangia" and str(r.get("sentence", "")).startswith("mine:"), (r["unit"], r.get("sentence"))

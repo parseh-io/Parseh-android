@@ -373,8 +373,8 @@ def run(target, page, stack, apk, tmp, checkout):
           and page.js("window.ParsehWords?.study?.current()"), 20)
     ex = page.js("ParsehWords.study.current()")
     line = page.js("document.body.innerText.match(/Studying[^\\n]*/)?.[0]")
-    # a0.8.5 adds the choice's count to the line ("Studying: your set Colours: 1 word.")
-    assert ex["unit"].split("|")[0] == first["key"] and re.fullmatch(r"Studying: your set Colours(: [^.]+)?\.", line), \
+    # a0.8.5 adds the choice's count to the line; since rc3 it counts the set whole ("Studying: your set Colours: 2 words.")
+    assert ex["unit"].split("|")[0] == first["key"] and re.fullmatch(r"Studying: your set Colours: 2 words\b[^\n]*", line), \
         (ex["unit"], line)
     print(f"PASS: Study: {line} The first word is {first['key']}, the first put in", flush=True)
 
