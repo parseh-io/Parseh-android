@@ -4,8 +4,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -Eeuo pipefail
 # --retry keeps the checked build and reruns only the device cells that have not passed.
+# --host-only stops after the build and the host checks, starts no emulator, and writes a record that says
+# so (device_cells "not run"). It is for a build whose app code is the last fully checked build's and whose
+# only change is the pinned Parseh archive; docs/validation-<version>.md must say which build that was.
 retry=false
+host_only=false
 if [[ "${1:-}" == --retry ]]; then retry=true; shift; fi
+if [[ "${1:-}" == --host-only ]]; then host_only=true; shift; fi
+if [[ $retry == true && $host_only == true ]]; then
+  echo '--retry reruns device cells and --host-only runs none: use one of them.' >&2
+  exit 2
+fi
 variant=release
 if [[ ${1:-} == --provisional && $# == 5 ]]; then
   variant=provisional
@@ -16,7 +25,7 @@ if [[ ${1:-} == --provisional && $# == 5 ]]; then
   shift 4
 fi
 if [[ $# != 1 ]]; then
-  echo 'Usage: tools/release-check.sh [--retry] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
+  echo 'Usage: tools/release-check.sh [--retry | --host-only] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
   exit 2
 fi
 tag=$1
@@ -45,12 +54,14 @@ if (( ${#missing[@]} )); then
 fi
 # PARSEH_CHECK_PORTS="phone tablet" moves the two emulators off ports another emulator already uses.
 read -r phone_port tablet_port <<< "${PARSEH_CHECK_PORTS:-5554 5556}"
-for port in "$phone_port" "$tablet_port"; do
-  if adb devices | grep -q "^emulator-$port"; then
-    echo "emulator-$port is already running. Stop it first: the check needs fresh emulators." >&2
-    exit 1
-  fi
-done
+if [[ $host_only == false ]]; then
+  for port in "$phone_port" "$tablet_port"; do
+    if adb devices | grep -q "^emulator-$port"; then
+      echo "emulator-$port is already running. Stop it first: the check needs fresh emulators." >&2
+      exit 1
+    fi
+  done
+fi
 
 cache="$root/build/release-check"
 out="$cache/$tag"
@@ -76,6 +87,7 @@ mkdir -p "$out/cells"
 record="$out/record.txt"
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$record"; }
 cleanup() {
+  if [[ $host_only == true ]]; then return 0; fi   # it started no emulator, so it stops none
   for port in "$phone_port" "$tablet_port"; do adb -s "emulator-$port" emu kill >/dev/null 2>&1 || true; done
 }
 trap cleanup EXIT
@@ -148,6 +160,16 @@ test -f "$out/upstream/tests/app_add_fixtures.py"
 jq -n --arg commit "$commit" --arg unsigned "$unsigned_sha" '{commit: $commit, unsigned_sha256: $unsigned}' > "$out/host.json"
 fi
 unsigned_sha=$(jq -r .unsigned_sha256 "$out/host.json")
+write_record() {   # $1: what became of the device cells
+  jq -n --arg variant "$variant" --arg payload "$sha" --arg tag "$tag" --arg commit "$commit" --arg unsigned "$unsigned_sha" \
+    --arg debug "$(sha256sum "$app" | cut -d' ' -f1)" --arg finished "$(date -u +%FT%TZ)" --arg cells "$1" \
+    '{variant: $variant, payload_sha256: $payload, tag: $tag, commit: $commit, unsigned_sha256: $unsigned, debug_sha256: $debug, finished: $finished, device_cells: $cells, result: "pass"}' > "$out/record.json"
+}
+if [[ $host_only == true ]]; then
+  write_record "not run"
+  note "PASS: host checks of $tag; the device cells were NOT run (--host-only). Unsigned SHA-256 $unsigned_sha"
+  exit 0
+fi
 venv="$cache/venv"
 suite_python=${PARSEH_SUITE_PYTHON:-${PARSEH_BUILD_PYTHON:-$(command -v python3.12 || command -v python3)}}
 if ! "$venv/bin/python" -c 'import websockets, cryptography, numpy, PIL, fitz' 2>/dev/null; then
@@ -236,7 +258,5 @@ if (( result )); then
   note "FAIL: release check of $tag"
   exit 1
 fi
-jq -n --arg variant "$variant" --arg payload "$sha" --arg tag "$tag" --arg commit "$commit" --arg unsigned "$unsigned_sha" \
-  --arg debug "$(sha256sum "$app" | cut -d' ' -f1)" --arg finished "$(date -u +%FT%TZ)" \
-  '{variant: $variant, payload_sha256: $payload, tag: $tag, commit: $commit, unsigned_sha256: $unsigned, debug_sha256: $debug, finished: $finished, result: "pass"}' > "$out/record.json"
+write_record "passed"
 note "PASS: release check of $tag. Unsigned SHA-256 $unsigned_sha"
