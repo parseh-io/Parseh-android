@@ -3,13 +3,24 @@
 # tools/sign-candidate.sh signs only a draft whose unsigned APK is the one checked here.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -Eeuo pipefail
-# --retry keeps the checked build and reruns only the device cells that have not passed.
-# --host-only stops after the build and the host checks, starts no emulator, and writes a record that says
-# so (device_cells "not run"). It is for a build whose app code is the last fully checked build's and whose
-# only change is the pinned Parseh archive; docs/validation-<version>.md must say which build that was.
+# --retry --cause TEXT keeps the checked build and reruns only the device cells that have not passed. TEXT says
+# what made them red; the record keeps it beside the red, and a check has at most one retry.
+# --host-only stops after the build and the host checks, starts no emulator, and writes a record whose result is
+# "host-only" (device_cells "not run"), never "pass": tools/sign-candidate.sh signs it only with --accept-host-only.
+# It is for a build whose app code is the last fully checked build's and whose only change is the pinned Parseh
+# archive; docs/validation-<version>.md must say which build that was.
+# Every attempt, its cells, their PASS counts, their reds and the subjects they did not reach (UNCHECKED lines) are
+# kept under build/release-check/<tag>/attempts/ and in record.json (tools/release_record.py).
 retry=false
 host_only=false
-if [[ "${1:-}" == --retry ]]; then retry=true; shift; fi
+cause=
+if [[ "${1:-}" == --retry ]]; then
+  retry=true; shift
+  if [[ "${1:-}" == --cause && -n "${2:-}" && -n "${2// /}" ]]; then cause=$2; shift 2; else
+    echo '--retry needs --cause "what made the cell red", which the record keeps beside the red.' >&2
+    exit 2
+  fi
+fi
 if [[ "${1:-}" == --host-only ]]; then host_only=true; shift; fi
 if [[ $retry == true && $host_only == true ]]; then
   echo '--retry reruns device cells and --host-only runs none: use one of them.' >&2
@@ -25,7 +36,7 @@ if [[ ${1:-} == --provisional && $# == 5 ]]; then
   shift 4
 fi
 if [[ $# != 1 ]]; then
-  echo 'Usage: tools/release-check.sh [--retry | --host-only] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
+  echo 'Usage: tools/release-check.sh [--retry --cause TEXT | --host-only] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
   exit 2
 fi
 tag=$1
@@ -85,6 +96,11 @@ else
 fi
 mkdir -p "$out/cells"
 record="$out/record.txt"
+records() { python3 -B "$root/tools/release_record.py" "$@"; }
+mode=full
+if [[ $retry == true ]]; then mode=retry; fi
+if [[ $host_only == true ]]; then mode=host-only; fi
+records begin "$out" --mode "$mode" --commit "$commit" ${cause:+--cause "$cause"}
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$record"; }
 cleanup() {
   if [[ $host_only == true ]]; then return 0; fi   # it started no emulator, so it stops none
@@ -130,8 +146,9 @@ host() {
   if (cd "$out/source" && "$@") >> "$out/host.log" 2>&1; then note "PASS: $name"; else note "FAIL: $name (see $out/host.log)"; exit 1; fi
 }
 host "unit tests" python3 -B -m unittest discover -s tests
+# The reports must exist, hold at least one test, and none skipped or failed (a missing report is red).
 host "translator against the reference" bash -c "SOURCE_DATE_EPOCH=0 PYTHONHASHSEED=0 ./gradlew ${gradle_args[*]} \
-  :app:testDebugUnitTest -PopusmtDist='$opusmt_dist' && ! grep -l '<skipped' app/build/test-results/testDebugUnitTest/*.xml"
+  :app:testDebugUnitTest -PopusmtDist='$opusmt_dist' && python3 -B '$root/tools/release_record.py' junit app/build/test-results/testDebugUnitTest"
 host "interrupted private-tree update" python3 -B tests/android/storage_update.py "$app"
 host "payload matches $variant checksum" bash -c \
   "test \"\$(unzip -p '$unsigned' assets/parseh.zip | sha256sum | cut -d' ' -f1)\" = \"$sha\""
@@ -160,14 +177,13 @@ test -f "$out/upstream/tests/app_add_fixtures.py"
 jq -n --arg commit "$commit" --arg unsigned "$unsigned_sha" '{commit: $commit, unsigned_sha256: $unsigned}' > "$out/host.json"
 fi
 unsigned_sha=$(jq -r .unsigned_sha256 "$out/host.json")
-write_record() {   # $1: what became of the device cells
-  jq -n --arg variant "$variant" --arg payload "$sha" --arg tag "$tag" --arg commit "$commit" --arg unsigned "$unsigned_sha" \
-    --arg debug "$(sha256sum "$app" | cut -d' ' -f1)" --arg finished "$(date -u +%FT%TZ)" --arg cells "$1" \
-    '{variant: $variant, payload_sha256: $payload, tag: $tag, commit: $commit, unsigned_sha256: $unsigned, debug_sha256: $debug, finished: $finished, device_cells: $cells, result: "pass"}' > "$out/record.json"
+write_record() {   # result "pass" only when the four cells passed; "host-only" when no device ran
+  records finish "$out" --variant "$variant" --payload "$sha" --tag "$tag" --commit "$commit" \
+    --unsigned "$unsigned_sha" --debug "$(sha256sum "$app" | cut -d' ' -f1)"
 }
 if [[ $host_only == true ]]; then
-  write_record "not run"
-  note "PASS: host checks of $tag; the device cells were NOT run (--host-only). Unsigned SHA-256 $unsigned_sha"
+  write_record
+  note "HOST-ONLY: host checks of $tag passed; the device cells were NOT run, and record.json says host-only, not pass. Unsigned SHA-256 $unsigned_sha"
   exit 0
 fi
 venv="$cache/venv"
@@ -236,9 +252,11 @@ run_cell() {
     mv "$out/cells/$name".* "$out/cells/attempt-$attempt/"
   fi
   if cell "$avd" "$port" "$label" "$orientation" "$deny" "$timeout"; then
-    echo pass > "$out/cells/$name.result"; note "PASS: $label $orientation"
+    echo pass > "$out/cells/$name.result"; records cell "$out" "$name" pass "$out/cells/$name.log"
+    note "PASS: $label $orientation"
   else
-    echo fail > "$out/cells/$name.result"; note "FAIL: $label $orientation (see $out/cells/$name.log)"; return 1
+    echo fail > "$out/cells/$name.result"; records cell "$out" "$name" fail "$out/cells/$name.log"
+    note "FAIL: $label $orientation (see $out/cells/$name.log)"; return 1
   fi
 }
 lane() {
@@ -258,5 +276,5 @@ if (( result )); then
   note "FAIL: release check of $tag"
   exit 1
 fi
-write_record "passed"
+write_record
 note "PASS: release check of $tag. Unsigned SHA-256 $unsigned_sha"

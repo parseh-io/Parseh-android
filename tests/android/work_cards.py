@@ -119,7 +119,8 @@ def run(target, page, stack, apk, root, checkout):
         print("PASS: the job sent to the computer had its card: %s, %r" % (job_cards[0], seen_cards[job_cards[0]][0]),
               flush=True)
     else:
-        print("NOTE: the job sent to the computer (%s) ended before /__work showed it" % job.get("job", {}).get("id"),
-              flush=True)
+        # UNCHECKED, not PASS: the release check's record lists it with the cells where the job ended first.
+        print("UNCHECKED: the card of the job sent to the computer (the job ended before /__work showed it)", flush=True)
+        print("the job that ended first: %s" % job.get("job", {}).get("id"), flush=True)
     until("no work card left once the work ended", lambda: not cards(target), 60)
     print("PASS: every work card was gone when the work ended", flush=True)
