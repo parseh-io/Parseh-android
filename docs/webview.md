@@ -48,18 +48,33 @@ From build 8, the bridge adds `ParsehApp.translator` with `about()`, `load(model
 Some dictionaries have a site that a program cannot read: Dehkhoda answers a program with a browser check. On those sites, Parseh's Dictionary door reads one word at a time from the site's own page, in a view the person sees. From build 12, the bridge adds `ParsehApp.onlineDictionary` on Android 9 and later: `sources()` and `lookUp(source, word)`. The only source is `dehkhoda`. One press opens one page and makes one capture. [Site view](../app/src/main/java/io/parseh/app/SiteActivity.java) · [Its limits](../app/src/main/java/io/parseh/app/SitePolicy.java) · [The capture](../app/src/main/assets/site_capture.js)
 
 - **The address is the app's own.** The app builds `https://dehkhoda.ut.ac.ir/en/dictionary/<word>` from the word, and a page never hands the app an address. A word with `/`, `\`, `?`, `#`, `%` or a control character is refused. So is a word longer than 64 characters.
-- **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. The person passes the site's check there if one appears. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
+- **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
+- **The site's check.** A check that passes by itself redirects on the site's own host, and those redirects go through, at most eight loads. If it does not pass by itself, the person passes it by hand. Until a dictionary list is on the page, a tap may move the top page on the site's own host only. It never goes to another dictionary page, another host, or a frame.
 - **Nothing else is followed.**
-  - A link the person taps is not followed.
-  - No second word is loaded: no other `/dictionary/` page of the site.
-  - Only the site's own redirects on its own host go through (the check), at most eight loads.
+  - Once the word's list is shown, a tap does nothing.
+  - The top page is never another word or another host.
+  - A frame may load (a check's own), never on a tap.
   - The view loads nothing from the device's own addresses, private networks, address literals of IPv6, other spellings of an address, or the app's host `io.parseh.app`.
-  - It opens no window, downloads nothing and grants no permission.
-- **One capture.** When the word's page holds the entries (`.words-container [data-key] .word-wrapper`) or the site's "No results found." (`.empty`), the app takes the content of `section > .words-container` once. It drops the site's scripts, styles, frames and forms. The page gets `{state: "entry" | "absent", source, word, url, html, heading}`, with `html` at most 200,000 characters, and the view closes. A capture the app cannot read answers `{state: "unreadable"}`.
-- **Nothing of the site is kept.** The view runs in the app's `:site` process. That process has a WebView data folder of its own (`WebView.setDataDirectorySuffix`), so the site never shares cookies or storage with Parseh's pages. Its cookies, storage and HTTP authentication are wiped when the view opens and when it ends, and its cache when it ends. The view has no bridge. The capture goes back only to the Parseh page that asked, on the device's own server.
+  - It opens no window, downloads nothing, grants no permission, shows no file chooser and has no file access. These are constants in SitePolicy that the view sets.
+- **No bridge.** The site's page gets nothing of the app: no `ParsehApp`, no message channel, no injected object. The one script the app runs there is its own capture, `site_capture.js`.
+- **One capture, in the shape agreed with Parseh's link extension.** When the word's page shows an entry block (`.word-wrapper`) or the site's "No results found." (`.list-view .empty`), the app takes it once and the view closes. The page gets:
+  - `{state: "entry", source, word, url, content: {summary, blocks: [{key, dictionary, headword, pron, source, pos, body}]}}`, where each field is the element's text and `body` is the long text, else the short one, unsplit (the door's reader splits the senses at `||`);
+  - or `{state: "absent", source, word, url, content: null}`.
+  
+  At most 100 blocks and 200,000 characters. Anything else answers `{state: "unreadable"}`.
+- **Nothing of the site is kept.** The view runs in the app's `:site` process. That process has a WebView data folder of its own (`WebView.setDataDirectorySuffix`), so the site never shares cookies or storage with Parseh's pages. Its cookies, storage and HTTP authentication are wiped when the view opens and when it ends, and its cache when it ends. The capture goes back only to the Parseh page that asked, as the bridge's reply on the device's own server.
 - One view is open at a time: a second `lookUp` while one is open rejects. If Android reclaims Parseh's page while the view is open, the answer is dropped, and the person presses again.
 
-Its limits are held on the host by `SitePolicyTest`. The capture is held by `tests/test_site_capture.py` on stand-in pages in tests/fixtures/site/: they copy the structure of the site's pages and have invented words. No test asks the site.
+**Held on the host.**
+- `SitePolicyTest` holds every limit.
+- `tests/test_site_view_source.py` holds what lives in the source: no bridge, the one script, nothing sent but the result, the WebView's settings, the process.
+- `tests/test_site_capture.py` holds the capture, on stand-in pages in tests/fixtures/site/. They copy the structure of the site's pages and have invented words. No test asks the site.
+
+**On a device.** `tests/android/site_view_device.py` drives the view against a stand-in served from the host. The stand-in exists only in a debug build (`app/src/debug/.../SiteFixture.java`):
+- The suite writes the stand-in's origin and a canary token into the app.
+- The view loads nothing unless the stand-in answers its canary with that token.
+- The suite refuses an APK that is not debuggable, and checks that the canary comes before every word page.
+- The release and provisional builds' `SiteFixture` return null. The release check's host part runs `tools/release_fixture_check.py` on the unsigned APK, and sees the same check find the debug APK's stand-in.
 
 ## Lane C checks
 
