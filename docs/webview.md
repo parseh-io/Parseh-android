@@ -51,7 +51,8 @@ Some dictionaries have a site that a program cannot read: Dehkhoda answers a pro
 - **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
 - **The site's check.** A check that passes by itself redirects on the site's own host, and those redirects go through, at most eight loads. If it does not pass by itself, the person passes it by hand. Until a dictionary list is on the page, a tap may move the top page on the site's own host only. It never goes to another dictionary page, another host, or a frame.
 - **Nothing else is followed.**
-  - Once the word's list is shown, a tap does nothing.
+  - Once the word's list is shown, a tap does nothing, and the view moves no more: only the word's own page may finish loading.
+  - After 90 seconds with neither the list nor "No results found.", the view gives up. The site's page goes, a plain line stays with ✕, and the press answers `{state: "unreadable"}`.
   - The top page is never another word or another host.
   - A frame may load (a check's own), never on a tap.
   - The view loads nothing from the device's own addresses, private networks, address literals of IPv6, other spellings of an address, or the app's host `io.parseh.app`.
