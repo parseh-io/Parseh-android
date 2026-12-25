@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.parseh.app;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+import org.junit.Test;
+
+public class NavigationTest {
+    @Test public void theHubAndTheShelvesLeaveTheApp() {
+        assertNull(Navigation.parentOf("/"));
+        assertNull(Navigation.parentOf("/index.html"));
+        for (String shelf : Navigation.TOP) assertNull(shelf, Navigation.parentOf(shelf));
+    }
+
+    @Test public void aBookOrAVideoGoesToTheAppsShelf() {
+        assertEquals("/m/books/", Navigation.parentOf("/books/persian/kelileh/reader/"));
+        assertEquals("/m/videos/", Navigation.parentOf("/youtube/videos/abc/"));
+    }
+
+    @Test public void settingsSectionsGoToSettings() {
+        assertEquals("/m/settings/", Navigation.parentOf("/m/settings/reading/"));
+    }
+
+    @Test public void aPageOfAShelfGoesToItsShelf() {
+        assertEquals("/studio/", Navigation.parentOf("/studio/doc/lesson-1/"));
+        assertEquals("/", Navigation.parentOf("/words/fa/"));
+    }
+}
