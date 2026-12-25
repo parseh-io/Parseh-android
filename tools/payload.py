@@ -26,6 +26,15 @@ def release(lock, output):
     digest = lock["sha256"]
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("parseh.lock needs the published upstream SHA-256 for " + version)
+    # A kept copy of the pinned archive (PARSEH_PAYLOAD_CACHE, set by tools/release-check.sh) is used when its bytes are
+    # the pinned ones: a release's tests download nothing once the pin's archive is kept. GitHub's build sets no cache.
+    cache = os.environ.get("PARSEH_PAYLOAD_CACHE")
+    kept = Path(cache) / filename if cache else None
+    if kept is not None and kept.is_file():
+        with kept.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() == digest:
+                shutil.copyfile(kept, output)
+                return
     with urlopen(expected_url + ".sha256", timeout=45) as checksum:
         fields = checksum.read(1024).decode("ascii").split()
     if fields != [digest, filename]:
@@ -35,6 +44,11 @@ def release(lock, output):
     with output.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != digest:
             raise ValueError("Downloaded Parseh zip disagrees with the pinned SHA-256")
+    if kept is not None:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        partial = kept.with_name(kept.name + ".partial")
+        shutil.copyfile(output, partial)
+        partial.replace(kept)
 
 
 def checkout_payload(checkout, temp, output, version):

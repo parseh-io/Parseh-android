@@ -46,6 +46,24 @@ class PayloadTests(unittest.TestCase):
         with patch.object(payload, "urlopen", side_effect=lambda url, timeout: io.BytesIO(responses[url])):
             payload.prepare("release", None, self.output, self.lock)
 
+    def test_a_kept_copy_of_the_pinned_archive_needs_no_download(self):
+        cache = self.root / "payloads"
+        cache.mkdir()
+        (cache / FILENAME).write_bytes(self.archive)
+        with patch.dict(os.environ, {"PARSEH_PAYLOAD_CACHE": str(cache)}), \
+                patch.object(payload, "urlopen", side_effect=AssertionError("downloaded")):
+            payload.prepare("release", None, self.output, self.lock)
+        self.assertTrue(self.output.is_file())
+
+    def test_a_kept_copy_that_differs_from_the_pin_is_not_used(self):
+        cache = self.root / "payloads"
+        cache.mkdir()
+        (cache / FILENAME).write_bytes(b"something else")
+        with patch.dict(os.environ, {"PARSEH_PAYLOAD_CACHE": str(cache)}):
+            self.stage_download(self.archive, f"{self.digest}  {FILENAME}\n")
+        # The download replaces the wrong copy with the pinned bytes, for the next run.
+        self.assertEqual(hashlib.sha256((cache / FILENAME).read_bytes()).hexdigest(), self.digest)
+
     def test_local_archive_only_for_development(self):
         archive = self.root / FILENAME
         archive.write_bytes(self.archive)

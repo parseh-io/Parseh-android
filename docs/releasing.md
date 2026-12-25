@@ -111,25 +111,9 @@ For the updater on the computer side: the two release manifests identify shipped
 
 ## The owner's phone check
 
-About 15 minutes on the owner's own phone, after installing the signed draft (step 4 above) and before publishing. The emulators cannot show these: an ARM phone, its real gesture bar, keyboard, camera, microphone, WebView and battery rules, and an update over the published build. Do them in this order; each says what to do and what to see. Stop at the first item that goes wrong and write down what was seen.
+About 15 minutes on the owner's own phone, after installing the signed draft (step 4 above) and before publishing: **[the phone check, a page to follow step by step](phone-check.md)**. Fourteen steps: the update over the published build, what was there before, a cold start, a word's cloud in a book staying open under a finger, the Dictionary door and the Texts shelf with Android's back, the sheets above the gesture bar and the phone's keyboard, a translation on the phone, a video, a share from another app, the microphone and camera, a sync while locked, Wi-Fi lost and back, and a backup. The emulators cannot show these: an ARM phone, its real gesture bar, keyboard, camera, microphone, WebView and battery rules, and an update over the build the owner really has.
 
-| # | Do | See | Minutes |
-|---:|---|---|---:|
-| 1 | Before installing, note Settings → About's version. Install the draft's APK over the published build (do not uninstall). | Android says the app was updated (not "App not installed"). Settings shows the new `aX.Y.Z (N)`. | 2 |
-| 2 | Open Books, a document in the studio, and Words. | The books, documents, drafts and Words progress you had are all there. | 1 |
-| 3 | Remove Parseh from recent apps and open it again from the launcher. | Its first page within about 3 seconds, no blank or white page. | 1 |
-| 4 | In Words → Your words, open the filters sheet, then a word's forget sheet; press Android's back in each. | Each sheet's last button sits wholly above the gesture bar; back closes the sheet and the page stays. | 1.5 |
-| 5 | In Your words' search, type a word with the phone's own keyboard, in Persian or Arabic letters. | It finds the word; the field and first rows stay above the keyboard. | 1.5 |
-| 6 | In a reader, on a line, choose a translation made on this device (if a translator model is installed). | A line appears in about a second; the app does not close. | 1.5 |
-| 7 | Open a video: touch the picture to play, touch a line to play from it, then ⛶ and Android's back. | It plays only after the touch, from that line; back leaves full screen on the same page. | 1.5 |
-| 8 | From another app (the browser or Files), share a text or a file to Parseh. | It lands where it waits (Review later or the waiting page), and the other app stays usable. | 1 |
-| 9 | Record a few seconds of sound in an add page, and take or pick a photo with the real camera. | The recording plays back; the photo is taken in. | 1.5 |
-| 10 | With a paired computer on, start Sync now, lock the phone for a minute, unlock, and touch the sync notification. | The sync finished while locked; the notification opens Your computers. | 2 |
-| 11 | Turn Wi-Fi off on a page that needs the computer, then on again. | Parseh says the computer is out of reach and does not hang; with Wi-Fi back it carries on. | 1 |
-| 12 | Settings → Backups: save a backup outside the app. | The file is where you chose, with today's date. | 0.5 |
-|  | **Total** | | **16** |
-
-**Where it is recorded.** In `docs/validation-<version>.md`, a section `## The owner's phone check` with: the phone's model, Android version and Android System WebView version (Settings → Apps); the build it updated from; and this table's 12 rows, each with `ok` or what was seen instead. A row not done says `not done` and why. The release is not published with a row that is not `ok` unless the page says why that is acceptable.
+**Where it is recorded.** In `docs/validation-<version>.md`, a section `## The owner's phone check`, with the result block the page gives: the phone, Android and WebView versions, the build it updated from, and each step `ok` or what was seen instead.
 
 ## Verification and Google Play
 

@@ -35,7 +35,7 @@ class Scratch(unittest.TestCase):
         (self.out / "cells").mkdir(parents=True)
 
     def log(self, name, text):
-        path = self.out / "cells" / (name + ".log")
+        path = self.out / "cells" / (name.replace("/", "__") + ".log")
         path.write_text(text)
         return path
 
@@ -229,3 +229,65 @@ class TheSoftPassesAreNamed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheDefaultSet(Scratch):
+    """The one command's default set: one emulator, its units planned at the start, each held to its PASS floor."""
+    UNITS = ("release-smoke", "upgrade", "phone-upright/locked-sync", "phone-upright/suite")
+
+    def begin(self):
+        rr.begin(self.out, "full", COMMIT, plan=list(self.UNITS), scope={"cells": {"set": "default", "reason": "no app code"}})
+
+    def test_passes_when_every_planned_unit_passed(self):
+        self.begin()
+        for name in self.UNITS:
+            self.cell(name, "pass", GREEN_LOG)
+        rr.finish(**finish_args(self.out))
+        record = self.record()
+        self.assertEqual((record["result"], record["device_cells"], record["set"]), ("pass", "passed", "default"))
+        self.assertEqual(record["scope"]["cells"]["reason"], "no app code")
+        verdict = rr.verify(self.out / "record.json", COMMIT, SHA)
+        self.assertIn("the default set passed on one emulator", verdict)
+        self.assertIn("no app code", verdict)
+
+    def test_a_planned_unit_not_run_is_red(self):
+        self.begin()
+        for name in self.UNITS[:-1]:
+            self.cell(name, "pass", GREEN_LOG)
+        with self.assertRaisesRegex(rr.RecordError, "phone-upright/suite"):
+            rr.finish(**finish_args(self.out))
+
+    def test_fewer_pass_lines_than_the_floor_is_red(self):
+        self.begin()
+        rr.cell(self.out, "phone-upright/suite", "pass", self.log("suite", "PASS: one\n"), expected=28)
+        entry = rr.attempts(self.out)[-1]["cells"]["phone-upright/suite"]
+        self.assertEqual(entry["result"], "fail")
+        self.assertIn("1 PASS line(s) of the 28 expected", entry["red"][0])
+
+    def test_a_retry_reruns_the_units_of_the_plan(self):
+        self.begin()
+        for name in self.UNITS[:-1]:
+            self.cell(name, "pass", GREEN_LOG)
+        self.cell("phone-upright/suite", "fail", RED_LOG)
+        rr.begin(self.out, "retry", COMMIT, "adb lost the emulator")
+        self.assertEqual(rr.pending(self.out), ["phone-upright/suite"])
+        self.cell("phone-upright/suite", "pass", GREEN_LOG)
+        rr.finish(**finish_args(self.out))
+        self.assertEqual(self.record()["result"], "pass")
+
+    def test_a_unit_name_must_be_a_cell_or_a_cells_suite(self):
+        self.begin()
+        with self.assertRaises(rr.RecordError):
+            rr.cell(self.out, "../escape", "pass", self.log("x", GREEN_LOG))
+
+
+class ThePlanAfterTheBuild(Scratch):
+    def test_the_first_attempt_is_planned_once_from_scope_json(self):
+        rr.begin(self.out, "full", COMMIT)
+        rr.plan(self.out, {"units": ["release-smoke", "phone-upright/suite"], "cells": {"set": "default"}})
+        self.assertEqual(rr.pending(self.out), ["release-smoke", "phone-upright/suite"])
+        with self.assertRaises(rr.RecordError):
+            rr.plan(self.out, {"units": ["release-smoke"]})
+        self.cell("release-smoke", "pass", GREEN_LOG)
+        self.assertEqual(rr.latest_result(self.out, "release-smoke"), "pass")
+        self.assertIsNone(rr.latest_result(self.out, "phone-upright/suite"))

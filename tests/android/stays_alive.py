@@ -181,3 +181,6 @@ def run(target, page, stack, away_minutes=10):
     until("the engine to end from the card", lambda: not pid(target, ENGINE), 30)
     assert "io.parseh.app/.MainActivity" not in target.adb("shell", "dumpsys", "activity", "recents"), \
         "the task stayed in recent apps after Close"
+    # The release check holds each suite to its PASS lines (tests/android/expected-passes.json): say it ran whole.
+    print("PASS: kept alive away, through killed processes and a renderer crash, and ended from recents and the card",
+          flush=True)
