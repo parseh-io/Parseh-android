@@ -34,11 +34,11 @@ def headless_shell():
 SHELL = headless_shell()
 
 
-def capture(page):
-    """What the script answers on PAGE once it has loaded, as the app reads it."""
+def capture(page, html=None):
+    """What the script answers on PAGE (or the text HTML, named PAGE) once it has loaded, as the app reads it."""
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK, prefix="site-capture-") as tmp:
-        html = (PAGES / page).read_text(encoding="utf-8")
+        html = html if html is not None else (PAGES / page).read_text(encoding="utf-8")
         probe = ("<script>addEventListener('load', () => setTimeout(() => {"
                  "const out = document.createElement('pre'); out.id = 'parseh-capture';"
                  "out.textContent = eval(%s); document.documentElement.appendChild(out); }, 50));</script>"
@@ -48,7 +48,7 @@ def capture(page):
         done = subprocess.run([SHELL, "--headless", "--disable-gpu", "--no-first-run",
                                "--user-data-dir=" + str(Path(tmp) / "profile"), "--virtual-time-budget=3000",
                                "--dump-dom", target.as_uri()],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=180)   # a loaded machine is slow to start it
         found = re.search(r'<pre id="parseh-capture">(.*?)</pre>', done.stdout, re.S)
         if not found:
             raise AssertionError("no answer from the page: " + done.stderr[-2000:])
@@ -81,7 +81,17 @@ class SiteCapture(unittest.TestCase):
         raw = json.dumps(capture("entry.html"), ensure_ascii=False)
         for left_out in ("<", "window.inEntry", "About", "All", "Showing"):
             self.assertNotIn(left_out, raw)
-        self.assertEqual(set(capture("entry.html")), {"state", "content"})
+        # "count", the entries on the page, is the script's word to the app (SitePolicy makes `truncated` of it)
+        self.assertEqual(set(capture("entry.html")), {"state", "content", "count"})
+
+    def test_a_page_of_many_entries_sends_the_first_hundred_and_says_how_many(self):
+        page = (PAGES / "entry.html").read_text(encoding="utf-8")
+        one = page[page.index('<div data-key="1002">'):page.index("</div>  </div>\n</section>")]
+        many = "".join(one.replace('data-key="1002"', 'data-key="%d"' % (2000 + i)) for i in range(120))
+        got = capture("many.html", page.replace(one, many))
+        self.assertEqual(got["count"], 121)
+        self.assertEqual(len(got["content"]["blocks"]), 100)
+        self.assertEqual(got["content"]["blocks"][0]["key"], "1001")
 
     def test_no_results_found(self):
         self.assertEqual(capture("absent.html"), {"state": "absent", "content": None})

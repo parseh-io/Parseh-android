@@ -4,8 +4,10 @@
 //   {state: "wait"}   no list on the page yet (a browser check, a page still loading)
 //   {state: "wait", list: true}   the list's container is there, not drawn yet (the view then follows no tap)
 //   {state: "absent", content: null}   the site's "No results found."
-//   {state: "entry", content: {summary: {shown, total} | null,
+//   {state: "entry", count, content: {summary: {shown, total} | null,
 //       blocks: [{key, dictionary, headword, pron, source, pos, body}]}}
+// `count` is the number of entries on the page (at most the first 100 are sent); SitePolicy keeps whole blocks under
+// its limit and makes `truncated: {kept, of}` of it, and `count` itself goes no further.
 // Each field is that element's text with its whitespace collapsed: no markup, no link, nothing outside the page's
 // .words-container. The body is the long text, else the short one, unsplit: the site's || marks stay where they
 // stand, and the door's reader splits the senses. The script changes nothing on the page and sends nothing.
@@ -59,7 +61,8 @@
         }
         var blocks = [];
         for (var i = 0; i < entries.length && i < MAX_BLOCKS; i++) blocks.push(block(entries[i]));
-        return JSON.stringify({state: 'entry', content: {summary: summary(box.querySelector('.summary')), blocks: blocks}});
+        return JSON.stringify({state: 'entry', count: entries.length,
+                               content: {summary: summary(box.querySelector('.summary')), blocks: blocks}});
     } catch (e) {
         return JSON.stringify({state: 'unreadable'});
     }
