@@ -1,0 +1,22 @@
+{
+  "about": "The page files of the Parseh payload that each suite of Parseh's pages drives inside the app (tools/release_scope.py). The list is the BROAD one, the owner's choice of 25 December 2026: a family is listed whole, builders included, so a change may run a suite needlessly but never skips one wrongly. A path is the payload manifest's (.parseh-release.json), matched with fnmatch; 'shared' files bring back every suite.",
+  "shared": ["lib/appbar.*", "lib/appmode.py", "lib/appframe.*", "lib/appbridge.*", "lib/parseh.js", "lib/mobile*",
+             "lib/pagesettings.*", "lib/prefs.*", "lib/sw.*", "lib/languages.*", "lib/langfeatures.*", "lib/gear.*",
+             "lib/settings.*", "lib/settingspage.*", "lib/appsettings.*", "lib/guidelink.*", "lib/timestamp.*"],
+  "suites": {
+    "words-device": ["lib/word*", "lib/words*", "lib/voc*", "lib/cardkit*", "lib/sentmodel*", "lib/sync*",
+                     "lib/translit.*", "lib/getwords.*"],
+    "words-readings": ["lib/word*", "lib/words*", "lib/voc*", "lib/translators.*", "lib/mt.*", "lib/ct2*",
+                       "lib/lookup*", "lib/jobs*", "lib/tasks*", "lib/sync*", "lib/getdict.*"],
+    "words-after": ["lib/word*", "lib/words*", "lib/voc*", "lib/cardkit*", "lib/sync*"],
+    "words-list": ["lib/word*", "lib/words*", "lib/voc*", "lib/sync*"],
+    "words-cards": ["lib/word*", "lib/words*", "lib/voc*", "lib/cardkit*", "lib/arasaac*", "lib/pictograms.*",
+                    "lib/translators.*", "lib/mt.*", "lib/lookup*"],
+    "a085-pages": ["lib/voc*", "lib/word*", "lib/words*", "lib/soundlist.*", "lib/mobilereader.*",
+                   "lib/mobileplayer.*", "lib/books.*", "lib/reading.*", "lib/ytbridge.*", "lib/lookup*",
+                   "lib/glossregion.*", "lib/chunk*", "lib/speech*", "lib/spoken*"],
+    "launch-device": ["lib/launcher.py", "lib/shelf*", "lib/appshelf*", "lib/lastknown*", "lib/sync*", "lib/latex*",
+                      "lib/devicespage.*", "lib/offline.*", "lib/books.*", "lib/later*", "lib/appholds.*",
+                      "lib/activity.*", "lib/workstate.*"]
+  }
+}

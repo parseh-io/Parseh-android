@@ -2,8 +2,12 @@
 # Sign and stage the APK for the owner's phone, once it matches the locally checked build. The private key stays local.
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
+# It signs only a build whose record (tools/release-check.sh) passed the four device cells. A host-only record,
+# where no device ran, is signed only when --accept-host-only is given, and the script says so before signing.
+accept_host_only=()
+if [[ $# == 4 && $4 == --accept-host-only ]]; then accept_host_only=(--accept-host-only); set -- "$1" "$2" "$3"; fi
 if [[ $# != 3 ]]; then
-  echo 'Usage: tools/sign-candidate.sh android-aX.Y.Z-BUILD /path/to/keystore alias' >&2
+  echo 'Usage: tools/sign-candidate.sh android-aX.Y.Z-BUILD /path/to/keystore alias [--accept-host-only]' >&2
   exit 2
 fi
 tag=$1
@@ -31,11 +35,11 @@ gh api "repos/$repo/actions/runs/$run" | jq -e --arg commit "$commit" --arg tag 
   '.head_sha == $commit and .head_branch == $tag and .workflow_id == $workflow' >/dev/null
 # The draft is what you checked: tools/release-check.sh built this commit and passed every check.
 checked="build/release-check/$tag/record.json"
-[[ -f "$checked" ]] && jq -e --arg commit "$commit" --arg sha "$checksum" \
-  '.result == "pass" and .commit == $commit and .unsigned_sha256 == $sha' "$checked" >/dev/null || {
-  echo "Run tools/release-check.sh $tag first. Signing needs its passing record for this draft's unsigned APK ($checksum)." >&2
+signing=$(python3 -B tools/release_record.py verify "$checked" --commit "$commit" --sha "$checksum" "${accept_host_only[@]}") || {
+  echo "Signing needs tools/release-check.sh's record for this draft's unsigned APK ($checksum), as above." >&2
   exit 1
 }
+printf '%s\n' "$signing"
 out="build/candidates/$tag"
 mkdir -p "$out/input"
 scratch=$(mktemp -d "$out/.sign-XXXXXXXX")

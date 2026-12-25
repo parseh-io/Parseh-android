@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What the one-command release check runs: the default set, every cell, and Parseh's pages inside the app."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import release_scope as scope  # noqa: E402
+
+RULES = json.loads((ROOT / "tests/android/pages.json").read_text())
+
+
+def files(**changes):
+    base = {"lib/words.js": "a", "lib/wordpack.py": "b", "lib/books.py": "c", "lib/launcher.py": "d",
+            "lib/translit.py": "e", "CHANGELOG.md": "f"}
+    base.update(changes)
+    return {path: {"sha256": digest} for path, digest in base.items() if digest is not None}
+
+
+def apk(path, version, manifest_files):
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as z:
+        z.writestr(f"parseh-{version}/.parseh-release.json", json.dumps({"version": version, "files": manifest_files}))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("assets/parseh.zip", payload.getvalue())
+    return path
+
+
+class TheChangedFiles(unittest.TestCase):
+    def test_are_those_added_removed_or_with_another_sha(self):
+        before, after = files(), files(**{"lib/words.js": "A", "lib/new.css": "n", "CHANGELOG.md": None})
+        self.assertEqual(scope.changed(before, after), ["CHANGELOG.md", "lib/new.css", "lib/words.js"])
+
+    def test_are_read_from_the_payload_inside_each_apk(self):
+        with tempfile.TemporaryDirectory() as root:
+            old = apk(Path(root) / "old.apk", "a0.8.5", files())
+            new = apk(Path(root) / "new.apk", "a0.8.6", files(**{"lib/launcher.py": "D"}))
+            self.assertEqual(scope.changed(scope.manifest(old), scope.manifest(new)), ["lib/launcher.py"])
+
+
+class ThePagesRule(unittest.TestCase):
+    def test_every_suite_that_leaves_the_default_cell_has_its_page_files(self):
+        self.assertEqual(set(RULES["suites"]), {"words-device", "words-readings", "words-after", "words-list",
+                                                "words-cards", "a085-pages", "launch-device"})
+        for suite, globs in RULES["suites"].items():
+            self.assertTrue(globs, suite)
+
+    def test_a_words_page_brings_back_the_words_suites(self):
+        got = scope.page_suites(["lib/words.js"], RULES)
+        self.assertIn("words-device", got["suites_run"])
+        self.assertIn("words-cards", got["suites_run"])
+        self.assertNotIn("launch-device", got["suites_run"])
+
+    def test_the_list_is_broad_a_builder_counts_too(self):
+        # The owner's rule: it may run the suites needlessly, never skip them wrongly.
+        self.assertIn("words-device", scope.page_suites(["lib/wordpack.py"], RULES)["suites_run"])
+
+    def test_a_shared_page_file_brings_back_every_pages_suite(self):
+        got = scope.page_suites(["lib/appbar.js"], RULES)
+        self.assertEqual(sorted(got["suites_run"]), sorted(RULES["suites"]))
+
+    def test_no_page_file_changed_runs_none_and_says_why(self):
+        got = scope.page_suites(["CHANGELOG.md", "lib/texparse.py"], RULES)
+        self.assertEqual(got["suites_run"], [])
+        self.assertIn("no page file", got["reason"])
+
+    def test_no_previous_payload_runs_them_all(self):
+        got = scope.page_suites(None, RULES)
+        self.assertEqual(sorted(got["suites_run"]), sorted(RULES["suites"]))
+        self.assertIn("no previous", got["reason"])
+
+    def test_with_pages_forces_them(self):
+        got = scope.page_suites([], RULES, forced=True)
+        self.assertEqual(sorted(got["suites_run"]), sorted(RULES["suites"]))
+        self.assertIn("--with-pages", got["reason"])
+
+
+class TheAppCode(unittest.TestCase):
+    GRADLE_BUILD_ONLY = "@@ -10 +10 @@\n-val buildNumber = 11\n+val buildNumber = 12\n"
+
+    def test_a_new_build_number_alone_is_not_a_change_of_the_app(self):
+        self.assertEqual(scope.app_changes(["app/build.gradle.kts"], self.GRADLE_BUILD_ONLY), [])
+
+    def test_any_file_under_app_src_is(self):
+        self.assertEqual(scope.app_changes(["app/src/main/java/io/parseh/app/Engine.java"], ""),
+                         ["app/src/main/java/io/parseh/app/Engine.java"])
+
+    def test_another_line_of_the_build_file_is(self):
+        patch = self.GRADLE_BUILD_ONLY + "@@ -40 +40 @@\n-        minSdk = 26\n+        minSdk = 28\n"
+        self.assertEqual(scope.app_changes(["app/build.gradle.kts"], patch), ["app/build.gradle.kts"])
+
+    def test_the_cells_follow_the_app_code(self):
+        self.assertEqual(scope.cells([], False)["set"], "default")
+        self.assertEqual(scope.cells(["app/src/x.java"], False)["set"], "all-cells")
+        self.assertIn("app/src/x.java", scope.cells(["app/src/x.java"], False)["reason"])
+        self.assertEqual(scope.cells([], True)["set"], "all-cells")
+        self.assertEqual(scope.cells(None, False)["set"], "all-cells")
+
+
+class TheExpectedPasses(unittest.TestCase):
+    def test_every_default_unit_has_a_floor(self):
+        expected = json.loads((ROOT / "tests/android/expected-passes.json").read_text())
+        for unit in scope.DEFAULT_UNITS:
+            self.assertGreaterEqual(expected.get(unit, 0), 1, unit)
+
+
+if __name__ == "__main__":
+    unittest.main()

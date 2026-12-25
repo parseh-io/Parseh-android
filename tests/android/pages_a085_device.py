@@ -410,8 +410,10 @@ def sounds(target, page, stack, video):
         back_closes(target, page, "the player's look-up", "#cloud:not([hidden])", "location.pathname")
     else:
         # not asserted: this check does not reach the dictionary's look-up of the app's player by touches (its cloud's
-        # "dictionary" opens no look-up it can read); Parseh's tests/sound_list_pages.mjs holds the mark at 390/320
-        print(f"NOTE: the mark in a look-up sheet not reached on the device: {tried}", flush=True)
+        # "dictionary" opens no look-up it can read); Parseh's tests/sound_list_pages.mjs holds the mark at 390/320.
+        # UNCHECKED, not PASS: the release check's record lists it with the cells that did not reach it.
+        print("UNCHECKED: the player look-up's 'sound from KaamelDict' mark (not reached by touches on the device)", flush=True)
+        print(f"the words touched and their look-ups, for the record: {tried}", flush=True)
     # Remove
     row = reading_help(target, page)
     screen_tap(target, page, SOUNDS + " [data-drop]")
