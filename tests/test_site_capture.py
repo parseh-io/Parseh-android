@@ -58,24 +58,33 @@ def capture(page):
 
 @unittest.skipUnless(SHELL, "no headless Chromium on this machine (set PARSEH_HEADLESS_SHELL)")
 class SiteCapture(unittest.TestCase):
-    def test_an_entry_is_the_words_container(self):
+    """The one shape agreed for the Parseh link extension and the app: each block's fields as text, unsplit."""
+
+    def test_an_entry_is_its_blocks(self):
         got = capture("entry.html")
         self.assertEqual(got["state"], "entry")
-        self.assertIn("Definition of نمونک", got["heading"])
-        self.assertTrue(got["html"].startswith('<div class="row row-gutter words-container">'))
-        self.assertEqual(got["html"].count('class="word-wrapper"'), 2)
-        self.assertIn("چیزی ساختگی برای آزمودن", got["html"])
+        content = got["content"]
+        self.assertEqual(content["summary"], {"shown": 2, "total": 2})
+        first, second = content["blocks"]
+        self.assertEqual(first, {"key": "1001", "dictionary": "لغت‌نامه آزمون", "headword": "نمونک",
+                                 "pron": "[ نَ مو نَ ]", "source": "لغت‌نامه آزمون", "pos": "اسم",
+                                 "body": "[ نَ مو نَ ] (اِ) چیزی ساختگی برای آزمودن. || نوشته‌ای که هیچ‌جا نیست. (فرهنگ آزمون)."})
+        self.assertEqual(second["key"], "1002")
+        self.assertEqual(second["pron"], "")
+        self.assertEqual(second["pos"], "")
 
-    def test_only_the_main_content(self):
-        got = capture("entry.html")
-        self.assertNotIn("dictionaries-nav", got["html"])
-        self.assertNotIn("About", got["html"])
-        self.assertNotIn("<script", got["html"], "the site's scripts are not handed on")
+    def test_the_long_text_before_the_short_one_and_unsplit(self):
+        body = capture("entry.html")["content"]["blocks"][1]["body"]
+        self.assertEqual(body, "نام جایی ساختگی در کتابی که نیست. || نام رودی ساختگی. (فرهنگ آزمون).")
+
+    def test_text_only_and_nothing_of_the_site_around_it(self):
+        raw = json.dumps(capture("entry.html"), ensure_ascii=False)
+        for left_out in ("<", "window.inEntry", "About", "All", "Showing"):
+            self.assertNotIn(left_out, raw)
+        self.assertEqual(set(capture("entry.html")), {"state", "content"})
 
     def test_no_results_found(self):
-        got = capture("absent.html")
-        self.assertEqual(got["state"], "absent")
-        self.assertIn("No results found.", got["html"])
+        self.assertEqual(capture("absent.html"), {"state": "absent", "content": None})
 
     def test_the_check_and_an_empty_list_are_not_yet(self):
         self.assertEqual(capture("check.html"), {"state": "wait"})
