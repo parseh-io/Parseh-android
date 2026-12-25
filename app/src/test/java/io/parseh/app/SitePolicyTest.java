@@ -258,14 +258,69 @@ public class SitePolicyTest {
             "\"not json\"",
             "42",
         };
-        for (String raw : bad) assertEquals(raw, "unreadable", ketab().capture(raw, KETAB_URL).getString("state"));
-        StringBuilder many = new StringBuilder(BLOCK);
-        for (int i = 0; i < SitePolicy.BLOCKS_MAX; i++) many.append(',').append(BLOCK);
-        assertEquals("unreadable", ketab().capture(entry(many.toString()), KETAB_URL).getString("state"));
-        String big = new String(new char[SitePolicy.ANSWER_MAX]).replace('\0', 'x');
-        JSONObject r = ketab().capture(entry(BLOCK.replace("one || two", big)), KETAB_URL);
+        for (String raw : bad) {
+            JSONObject r = ketab().capture(raw, KETAB_URL);
+            assertEquals(raw, "unreadable", r.getString("state"));
+            assertTrue(raw, r.isNull("content"));
+            assertEquals(KETAB_URL, r.getString("url"));
+        }
+    }
+
+    // The size limit, as the link extension keeps it: whole blocks in order, `truncated` when any were left out,
+    // "unreadable" only when the first block alone is too long.
+
+    private static String block(String key, int bodyChars) {
+        return BLOCK.replace("600015", key).replace("one || two", new String(new char[bodyChars]).replace('\0', 'x'));
+    }
+
+    private static String blocks(int n, int bodyChars) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 1; i <= n; i++) out.append(i > 1 ? "," : "").append(block(String.valueOf(i), bodyChars));
+        return out.toString();
+    }
+
+    @Test public void wholeBlocksInOrderUpToTheLimit() throws Exception {
+        JSONObject r = ketab().capture(entry(blocks(5, 60_000)), KETAB_URL);
+        assertEquals("entry", r.getString("state"));
+        org.json.JSONArray kept = r.getJSONObject("content").getJSONArray("blocks");
+        assertEquals(3, kept.length());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(String.valueOf(i + 1), kept.getJSONObject(i).getString("key"));
+            assertEquals("never cut inside a block", 60_000, kept.getJSONObject(i).getString("body").length());
+        }
+        assertEquals(3, r.getJSONObject("truncated").getInt("kept"));
+        assertEquals(5, r.getJSONObject("truncated").getInt("of"));
+        assertEquals(2, r.getJSONObject("truncated").length());
+        assertTrue(r.toString().length() < SitePolicy.ANSWER_MAX);
+        assertEquals("the summary as the site says it", 1,
+                r.getJSONObject("content").getJSONObject("summary").getInt("total"));
+    }
+
+    @Test public void nothingLeftOutNoTruncated() throws Exception {
+        JSONObject r = ketab().capture(entry(blocks(3, 100)), KETAB_URL);
+        assertEquals(3, r.getJSONObject("content").getJSONArray("blocks").length());
+        assertFalse(r.has("truncated"));
+    }
+
+    @Test public void theFirstHundredOfAPageWithMore() throws Exception {
+        String raw = JSONObject.quote("{\"state\":\"entry\",\"count\":150,\"content\":{\"summary\":null,\"blocks\":["
+                + blocks(SitePolicy.BLOCKS_MAX, 10) + "]}}");
+        JSONObject r = ketab().capture(raw, KETAB_URL);
+        assertEquals(100, r.getJSONObject("content").getJSONArray("blocks").length());
+        assertEquals(100, r.getJSONObject("truncated").getInt("kept"));
+        assertEquals(150, r.getJSONObject("truncated").getInt("of"));
+        assertFalse("the page's count is not part of the shape", r.has("count"));
+        // more blocks than the script sends: the first hundred
+        JSONObject more = ketab().capture(entry(blocks(SitePolicy.BLOCKS_MAX + 1, 10)), KETAB_URL);
+        assertEquals(100, more.getJSONObject("content").getJSONArray("blocks").length());
+        assertEquals(101, more.getJSONObject("truncated").getInt("of"));
+    }
+
+    @Test public void theFirstBlockAloneTooLongIsUnreadable() throws Exception {
+        JSONObject r = ketab().capture(entry(blocks(2, SitePolicy.ANSWER_MAX)), KETAB_URL);
         assertEquals("unreadable", r.getString("state"));
-        assertFalse(r.has("content"));
+        assertTrue(r.isNull("content"));
+        assertFalse(r.has("truncated"));
     }
 
     @Test public void closedSaysWhichWord() throws Exception {

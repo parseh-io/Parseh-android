@@ -30,7 +30,10 @@ import java.util.regex.Pattern;
 final class SitePolicy {
     static final int WORD_MAX = 64;
     // The answer crosses to the page's process in an Intent: a String this long stays well inside Binder's limit.
+    // Over it, whole blocks are left out from the end (`truncated`), as the link extension does.
     static final int ANSWER_MAX = 200_000;
+    // What the capture script may hand back within the view's own process, before the blocks are counted.
+    static final int RAW_MAX = 8_000_000;
     static final int BLOCKS_MAX = 100;
     // The site's own check may redirect a few times before the word's page.
     static final int LOADS_MAX = 8;
@@ -209,14 +212,14 @@ final class SitePolicy {
      */
     JSONObject capture(String raw, String url) {
         if (taken || raw == null || raw.equals("null") || !onWordsPage(url)) return null;
-        if (raw.length() > ANSWER_MAX) return answer("unreadable");
+        if (raw.length() > RAW_MAX) return unreadable();
         JSONObject said;
         try {
             Object value = new JSONTokener(raw).nextValue();
-            if (!(value instanceof String)) return answer("unreadable");
+            if (!(value instanceof String)) return unreadable();
             said = new JSONObject((String) value);
         } catch (JSONException e) {
-            return answer("unreadable");
+            return unreadable();
         }
         String state = said.optString("state");
         if (state.equals("wait")) {
@@ -228,20 +231,31 @@ final class SitePolicy {
                 return answer("absent").put("content", JSONObject.NULL);
             }
             if (state.equals("entry")) {
-                JSONObject content = content(said.optJSONObject("content"));
-                if (content != null) return answer("entry").put("content", content);
+                JSONObject entry = entry(said);
+                if (entry != null) return entry;
             }
         } catch (JSONException e) { /* below */ }
-        return answer("unreadable");
+        return unreadable();
     }
 
-    // The entry's content with the agreed fields only, each a string; null where it is not that.
-    private static JSONObject content(JSONObject said) throws JSONException {
-        if (said == null) return null;
-        JSONArray blocks = said.optJSONArray("blocks");
-        if (blocks == null || blocks.length() == 0 || blocks.length() > BLOCKS_MAX) return null;
-        JSONArray kept = new JSONArray();
-        for (int i = 0; i < blocks.length(); i++) {
+    private JSONObject unreadable() {
+        try { return answer("unreadable").put("content", JSONObject.NULL); }
+        catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /**
+     * The entry's answer: the agreed fields only, each a string; whole blocks in order while the answer stays under
+     * ANSWER_MAX, at most BLOCKS_MAX; `truncated: {kept, of}` when any were left out (`of`: the entries the page had).
+     * Null where the blocks are not that, or where even the first block alone is too long.
+     */
+    private JSONObject entry(JSONObject said) throws JSONException {
+        JSONObject content = said.optJSONObject("content");
+        if (content == null) return null;
+        JSONArray blocks = content.optJSONArray("blocks");
+        if (blocks == null || blocks.length() == 0) return null;
+        int of = Math.max(blocks.length(), said.optInt("count", 0));
+        JSONArray clean = new JSONArray();
+        for (int i = 0; i < blocks.length() && i < BLOCKS_MAX; i++) {
             JSONObject b = blocks.optJSONObject(i);
             if (b == null) return null;
             JSONObject k = new JSONObject();
@@ -251,13 +265,28 @@ final class SitePolicy {
                 if (!(v instanceof String)) return null;
                 k.put(field, v);
             }
-            kept.put(k);
+            clean.put(k);
         }
-        JSONObject out = new JSONObject().put("blocks", kept);
-        JSONObject summary = said.optJSONObject("summary");
-        if (summary != null && summary.opt("shown") instanceof Number && summary.opt("total") instanceof Number) {
-            out.put("summary", new JSONObject().put("shown", summary.getInt("shown")).put("total", summary.getInt("total")));
-        } else out.put("summary", JSONObject.NULL);
+        Object summary = JSONObject.NULL;
+        JSONObject s = content.optJSONObject("summary");
+        if (s != null && s.opt("shown") instanceof Number && s.opt("total") instanceof Number)
+            summary = new JSONObject().put("shown", s.getInt("shown")).put("total", s.getInt("total"));
+        JSONObject out = plain("entry", key, word, start);
+        JSONArray kept = new JSONArray();
+        out.put("content", new JSONObject().put("summary", summary).put("blocks", kept));
+        // The room the `truncated` field may take, counted from the start so the limit holds with it.
+        int room = ANSWER_MAX - new JSONObject().put("truncated",
+                new JSONObject().put("kept", BLOCKS_MAX).put("of", Integer.MAX_VALUE)).toString().length();
+        int length = out.toString().length();
+        for (int i = 0; i < clean.length(); i++) {
+            String block = clean.getJSONObject(i).toString();
+            if (length + block.length() + 1 >= room) break;   // the block and its comma
+            kept.put(clean.getJSONObject(i));
+            length += block.length() + 1;
+        }
+        if (kept.length() == 0) return null;
+        if (kept.length() < of) out.put("truncated", new JSONObject().put("kept", kept.length()).put("of", of));
+        taken = true;
         return out;
     }
 
