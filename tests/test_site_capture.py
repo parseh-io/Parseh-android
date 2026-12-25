@@ -88,7 +88,8 @@ class SiteCapture(unittest.TestCase):
 
     def test_the_check_and_an_empty_list_are_not_yet(self):
         self.assertEqual(capture("check.html"), {"state": "wait"})
-        self.assertEqual(capture("loading.html"), {"state": "wait"})
+        # the list's container is there: from now on a tap in the view does nothing (SitePolicy)
+        self.assertEqual(capture("loading.html"), {"state": "wait", "list": True})
 
 
 if __name__ == "__main__":

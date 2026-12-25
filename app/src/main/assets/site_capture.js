@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The site view's one capture (SiteActivity, SitePolicy). The app runs it in the site's page, and it answers a JSON
 // string. Its shape is the one shape agreed with Parseh's link extension, so the Dictionary door has one reader:
-//   {state: "wait"}   no entry and no "No results found." yet (a browser check, a list not drawn yet)
+//   {state: "wait"}   no list on the page yet (a browser check, a page still loading)
+//   {state: "wait", list: true}   the list's container is there, not drawn yet (the view then follows no tap)
 //   {state: "absent", content: null}   the site's "No results found."
 //   {state: "entry", content: {summary: {shown, total} | null,
 //       blocks: [{key, dictionary, headword, pron, source, pos, body}]}}
@@ -52,8 +53,9 @@
         if (!box) return JSON.stringify({state: 'wait'});
         var entries = box.querySelectorAll('.word-wrapper');
         if (!entries.length) {
+            // the list's container is there and not drawn yet: "list" tells the view that the check is behind it
             return JSON.stringify(box.querySelector('.list-view .empty') ? {state: 'absent', content: null}
-                                                                         : {state: 'wait'});
+                                                                         : {state: 'wait', list: true});
         }
         var blocks = [];
         for (var i = 0; i < entries.length && i < MAX_BLOCKS; i++) blocks.push(block(entries[i]));
