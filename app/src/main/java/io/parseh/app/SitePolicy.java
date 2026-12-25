@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.parseh.app;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -9,6 +10,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -18,40 +20,72 @@ import java.util.regex.Pattern;
  * a program with a check that a person's browser passes by itself) is read one word at a time from the site's own page,
  * shown to the person. One press, one page, one capture:
  *  - the app makes the address from the word; a page never hands the app an address;
- *  - the view follows no link the person taps and loads no second word; only the site's own redirects on its own host
- *    (its check) go through, a few times at most;
+ *  - the top page is the word's page only, or the site's own check on the site's own host on its way there; the view
+ *    follows no link the person taps and loads no second word; a frame of the check may load, never on a tap;
  *  - nothing the site's page loads reaches the device's own Parseh, the app's host or a private address;
- *  - when the word's page holds the entries or the site's "No results found.", its main content is taken once, and the
- *    view loads nothing more.
+ *  - no download, no window, no permission, no file, no file chooser;
+ *  - when the word's page holds an entry block or the site's "No results found.", it is taken once, in the one shape
+ *    agreed with Parseh's link extension, and the view loads nothing more.
  */
 final class SitePolicy {
     static final int WORD_MAX = 64;
-    // The capture crosses to the page's process in an Intent: a String of this many chars stays well inside Binder's limit.
-    static final int HTML_MAX = 200_000;
+    // The answer crosses to the page's process in an Intent: a String this long stays well inside Binder's limit.
+    static final int ANSWER_MAX = 200_000;
+    static final int BLOCKS_MAX = 100;
     // The site's own check may redirect a few times before the word's page.
     static final int LOADS_MAX = 8;
     static final String APP_HOST = "io.parseh.app";
 
-    private static final class Source {
-        final String host, path;
-        Source(String host, String path) { this.host = host; this.path = path; }
+    // What the view's WebView may do, set from here by SiteActivity.
+    static final boolean MULTIPLE_WINDOWS = false, OPEN_WINDOWS = false, NEW_WINDOW = false, DOWNLOADS = false,
+            FILE_ACCESS = false, CONTENT_ACCESS = false, GEOLOCATION = false, FILE_CHOOSER = false;
+    static final String[] PERMISSIONS_GRANTED = {};
+
+    // A block's fields, as the link extension reads them too: each the element's text, unsplit.
+    static final String[] FIELDS = {"key", "dictionary", "headword", "pron", "source", "pos", "body"};
+
+    private static final class Site {
+        final String scheme, host, path;
+        final int port;
+        Site(String scheme, String host, int port, String path) {
+            this.scheme = scheme; this.host = host; this.port = port; this.path = path;
+        }
+        String origin() { return scheme + "://" + host + (port == -1 ? "" : ":" + port); }
     }
 
     // The dictionaries the app knows how to show: a fixed list, never one from a page.
-    private static Source source(String key) {
-        if ("dehkhoda".equals(key)) return new Source("dehkhoda.ut.ac.ir", "/en/dictionary/");
+    private static Site site(String key) {
+        if ("dehkhoda".equals(key)) return new Site("https", "dehkhoda.ut.ac.ir", -1, "/en/dictionary/");
         return null;
     }
 
+    // The device suite's stand-in: one origin on the device's loopback, given only by a debug build's SiteFixture.
+    private static final Pattern FIXTURE = Pattern.compile("http://127\\.0\\.0\\.1:([0-9]{2,5})");
+
     final String key, word, start;
-    private final Source site;
+    private final Site site;
+    private final boolean standIn;
     private final String startPath;   // decoded
     private int loads;
-    private boolean taken;
+    private volatile boolean taken;   // read by subresource on the WebView's own thread
+    private boolean listShown;
 
-    SitePolicy(String key, String word) {
-        site = source(key);
-        if (site == null) throw new IllegalArgumentException("not a dictionary the app shows: " + key);
+    SitePolicy(String key, String word) { this(key, word, null); }
+
+    /** FIXTURE_ORIGIN: null, or the stand-in a debug build's SiteFixture gives in the site's place. */
+    SitePolicy(String key, String word, String fixtureOrigin) {
+        Site real = site(key);
+        if (real == null) throw new IllegalArgumentException("not a dictionary the app shows: " + key);
+        if (fixtureOrigin == null) {
+            site = real;
+            standIn = false;
+        } else {
+            Matcher m = FIXTURE.matcher(fixtureOrigin);
+            int port = m.matches() ? Integer.parseInt(m.group(1)) : -1;
+            if (port < 1024 || port > 65535) throw new IllegalArgumentException("not a stand-in: " + fixtureOrigin);
+            site = new Site("http", "127.0.0.1", port, real.path);
+            standIn = true;
+        }
         String w = word == null ? "" : word.trim();
         if (w.isEmpty() || w.length() > WORD_MAX || w.equals(".") || w.equals(".."))
             throw new IllegalArgumentException("not a word");
@@ -62,7 +96,7 @@ final class SitePolicy {
         this.key = key;
         this.word = w;
         startPath = site.path + w;
-        start = "https://" + site.host + site.path + encode(w);
+        start = site.origin() + site.path + encode(w);
     }
 
     /** Percent-encodes every byte but RFC 3986's unreserved characters. */
@@ -79,9 +113,16 @@ final class SitePolicy {
 
     boolean taken() { return taken; }
 
-    /** May the view's main frame go to URL? `gesture`: the person tapped for it. */
-    boolean mainFrame(String url, boolean gesture) {
-        if (taken || gesture) return false;
+    /**
+     * May the view go to URL? `mainFrame`: the top page, else a frame inside it; `gesture`: the person tapped for it.
+     * A frame never moves on a tap. The top page moves on a tap only while no dictionary list has been shown: that is
+     * the site's check, which the person may have to pass by hand, and then only on the site's own host and never to
+     * another word. Once the word's page shows its list, a tap does nothing.
+     */
+    boolean navigation(String url, boolean mainFrame, boolean gesture) {
+        if (taken) return false;
+        if (!mainFrame) return !gesture && subresource(url);
+        if (gesture && listShown) return false;
         URI u = onSite(url);
         if (u == null) return false;
         String path = u.getPath() == null ? "" : u.getPath();
@@ -94,8 +135,10 @@ final class SitePolicy {
 
     /** May the site's page load URL (a script, a style, a picture, the check's own requests)? */
     boolean subresource(String url) {
+        if (taken) return false;
         URI u = parse(url);
         if (u == null) return false;
+        if (standIn) return onSite(url) != null;   // the stand-in loads only from itself
         String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("https") && !scheme.equals("http")) return false;
         String host = u.getHost();
@@ -111,10 +154,10 @@ final class SitePolicy {
         if (host.equals("localhost") || host.endsWith(".localhost") || host.equals(APP_HOST)
                 || host.endsWith("." + APP_HOST)) return false;
         if (!NUMERIC.matcher(host).matches()) return true;
-        java.util.regex.Matcher q = QUAD.matcher(host);
+        Matcher q = QUAD.matcher(host);
         if (!q.matches()) return false;   // 2130706433, 0x7f.1 and the other spellings of an address
-        int a = Integer.parseInt(q.group(1)), b = Integer.parseInt(q.group(2));
         for (int i = 1; i <= 4; i++) if (Integer.parseInt(q.group(i)) > 255) return false;
+        int a = Integer.parseInt(q.group(1)), b = Integer.parseInt(q.group(2));
         if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
         if (a == 169 && b == 254) return false;
         if (a == 172 && b >= 16 && b <= 31) return false;
@@ -128,11 +171,12 @@ final class SitePolicy {
         try { return new URI(url); } catch (URISyntaxException e) { return null; }
     }
 
-    // https, the site's host itself, no user, no port.
+    // The site's scheme and host itself, its port, no user.
     private URI onSite(String url) {
         URI u = parse(url);
-        if (u == null || !"https".equalsIgnoreCase(u.getScheme()) || u.getRawUserInfo() != null || u.getPort() != -1
-                || u.getHost() == null || !u.getHost().equalsIgnoreCase(site.host)) return null;
+        if (u == null || !site.scheme.equalsIgnoreCase(u.getScheme()) || u.getRawUserInfo() != null
+                || u.getPort() != site.port || u.getHost() == null || !u.getHost().equalsIgnoreCase(site.host))
+            return null;
         return u;
     }
 
@@ -144,10 +188,12 @@ final class SitePolicy {
     /**
      * What site_capture.js answered on the page at URL, as evaluateJavascript hands it back (a JSON string literal of
      * the script's JSON). Null: not yet (the check, the page still loading). Otherwise the one answer, after which the
-     * view takes nothing more: {state: entry | absent | unreadable, source, word, url, html?, heading?}.
+     * view takes nothing more: {state: entry | absent | unreadable, source, word, url, content?}, where content is
+     * {summary, blocks: [{key, dictionary, headword, pron, source, pos, body}]} for an entry and null when absent.
      */
     JSONObject capture(String raw, String url) {
         if (taken || raw == null || raw.equals("null") || !onWordsPage(url)) return null;
+        if (raw.length() > ANSWER_MAX) return answer("unreadable");
         JSONObject said;
         try {
             Object value = new JSONTokener(raw).nextValue();
@@ -157,17 +203,45 @@ final class SitePolicy {
             return answer("unreadable");
         }
         String state = said.optString("state");
-        if (state.equals("wait")) return null;
-        if (!state.equals("entry") && !state.equals("absent")) return answer("unreadable");
-        Object html = said.opt("html");
-        if (!(html instanceof String) || ((String) html).isEmpty() || ((String) html).length() > HTML_MAX)
-            return answer("unreadable");
-        JSONObject out = answer(state);
+        if (state.equals("wait")) {
+            if (said.optBoolean("list")) listShown = true;
+            return null;
+        }
         try {
-            out.put("html", html);
-            String heading = said.optString("heading");
-            if (!heading.isEmpty() && heading.length() <= 200) out.put("heading", heading);
-        } catch (JSONException e) { return answer("unreadable"); }
+            if (state.equals("absent") && said.has("content") && said.isNull("content")) {
+                return answer("absent").put("content", JSONObject.NULL);
+            }
+            if (state.equals("entry")) {
+                JSONObject content = content(said.optJSONObject("content"));
+                if (content != null) return answer("entry").put("content", content);
+            }
+        } catch (JSONException e) { /* below */ }
+        return answer("unreadable");
+    }
+
+    // The entry's content with the agreed fields only, each a string; null where it is not that.
+    private static JSONObject content(JSONObject said) throws JSONException {
+        if (said == null) return null;
+        JSONArray blocks = said.optJSONArray("blocks");
+        if (blocks == null || blocks.length() == 0 || blocks.length() > BLOCKS_MAX) return null;
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < blocks.length(); i++) {
+            JSONObject b = blocks.optJSONObject(i);
+            if (b == null) return null;
+            JSONObject k = new JSONObject();
+            for (String field : FIELDS) {
+                Object v = b.opt(field);
+                if (v == null) v = "";
+                if (!(v instanceof String)) return null;
+                k.put(field, v);
+            }
+            kept.put(k);
+        }
+        JSONObject out = new JSONObject().put("blocks", kept);
+        JSONObject summary = said.optJSONObject("summary");
+        if (summary != null && summary.opt("shown") instanceof Number && summary.opt("total") instanceof Number) {
+            out.put("summary", new JSONObject().put("shown", summary.getInt("shown")).put("total", summary.getInt("total")));
+        } else out.put("summary", JSONObject.NULL);
         return out;
     }
 

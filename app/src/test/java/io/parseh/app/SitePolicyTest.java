@@ -56,50 +56,70 @@ public class SitePolicyTest {
     // Where the view goes
 
     @Test public void theWordsPageLoads() {
-        assertTrue(ketab().mainFrame(KETAB_URL, false));
+        assertTrue(ketab().navigation(KETAB_URL, true, false));
+    }
+
+    // The word's page has drawn its list (site_capture.js: "wait" with the list there).
+    private static SitePolicy listShown() {
+        SitePolicy p = ketab();
+        assertEquals(null, p.capture(script("{\"state\":\"wait\",\"list\":true}"), KETAB_URL));
+        return p;
     }
 
     @Test public void aLinkThePersonTapsIsNotFollowed() {
-        SitePolicy p = ketab();
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir/en/dictionary/detail/%DA%A9%D8%AA%D8%A7%D8%A8/600015", true));
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir/en/", true));
+        SitePolicy p = listShown();
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/dictionary/detail/%DA%A9%D8%AA%D8%A7%D8%A8/600015", true, true));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/", true, true));
         // even the same page, pressed again: the view never moves on a person's tap
-        assertFalse(p.mainFrame(KETAB_URL, true));
+        assertFalse(p.navigation(KETAB_URL, true, true));
     }
 
     @Test public void noSecondWord() {
         SitePolicy p = ketab();
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir/en/dictionary/%D8%B4%DB%8C%D8%B1", false));
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir/en/dictionary/detail/%DA%A9%D8%AA%D8%A7%D8%A8/600015", false));
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir/en/dictionary/dehkhoda/%DA%A9%D8%AA%D8%A7%D8%A8", false));
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir/fa/dictionary/%D8%B4%DB%8C%D8%B1", false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/dictionary/%D8%B4%DB%8C%D8%B1", true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/dictionary/detail/%DA%A9%D8%AA%D8%A7%D8%A8/600015", true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/dictionary/dehkhoda/%DA%A9%D8%AA%D8%A7%D8%A8", true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/fa/dictionary/%D8%B4%DB%8C%D8%B1", true, false));
+    }
+
+    // The site's check, if it does not pass by itself, is passed by hand: before any dictionary list is shown, a tap
+    // on the site's own host goes, never to another word, another host, or in a frame.
+    @Test public void theChecksPageCanBePassedByHand() {
+        SitePolicy p = ketab();
+        assertTrue(p.navigation("https://dehkhoda.ut.ac.ir/__check/verify", true, true));
+        assertTrue(p.navigation(KETAB_URL, true, true));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/dictionary/%D8%B4%DB%8C%D8%B1", true, true));
+        assertFalse(p.navigation("https://example.org/", true, true));
+        assertFalse(p.navigation("https://captcha.example.net/frame", false, true));
+        assertEquals(null, p.capture(script("{\"state\":\"wait\",\"list\":true}"), KETAB_URL));
+        assertFalse("once the list is there, a tap does nothing", p.navigation("https://dehkhoda.ut.ac.ir/en/", true, true));
     }
 
     @Test public void theSitesOwnCheckMayRedirectOnItsHost() {
         SitePolicy p = ketab();
         // a check page's own redirect (no tap), on the site's host, and back to the word
-        assertTrue(p.mainFrame("https://dehkhoda.ut.ac.ir/__check/challenge?r=1", false));
-        assertTrue(p.mainFrame(KETAB_URL + "?ok=1", false));
-        assertTrue(p.mainFrame(KETAB_URL, false));
+        assertTrue(p.navigation("https://dehkhoda.ut.ac.ir/__check/challenge?r=1", true, false));
+        assertTrue(p.navigation(KETAB_URL + "?ok=1", true, false));
+        assertTrue(p.navigation(KETAB_URL, true, false));
     }
 
     @Test public void neverAnotherHostOrScheme() {
         SitePolicy p = ketab();
-        assertFalse(p.mainFrame("https://example.org/", false));
-        assertFalse(p.mainFrame("http://dehkhoda.ut.ac.ir/en/dictionary/%DA%A9%D8%AA%D8%A7%D8%A8", false));
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir.example.org/en/dictionary/x", false));
-        assertFalse(p.mainFrame("https://user@dehkhoda.ut.ac.ir/", false));
-        assertFalse(p.mainFrame("https://dehkhoda.ut.ac.ir:8443/", false));
-        assertFalse(p.mainFrame("javascript:alert(1)", false));
-        assertFalse(p.mainFrame("intent://x#Intent;end", false));
-        assertFalse(p.mainFrame("file:///sdcard/x.html", false));
-        assertFalse(p.mainFrame(null, false));
+        assertFalse(p.navigation("https://example.org/", true, false));
+        assertFalse(p.navigation("http://dehkhoda.ut.ac.ir/en/dictionary/%DA%A9%D8%AA%D8%A7%D8%A8", true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir.example.org/en/dictionary/x", true, false));
+        assertFalse(p.navigation("https://user@dehkhoda.ut.ac.ir/", true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir:8443/", true, false));
+        assertFalse(p.navigation("javascript:alert(1)", true, false));
+        assertFalse(p.navigation("intent://x#Intent;end", true, false));
+        assertFalse(p.navigation("file:///sdcard/x.html", true, false));
+        assertFalse(p.navigation(null, true, false));
     }
 
     @Test public void aLoopEnds() {
         SitePolicy p = ketab();
         int loaded = 0;
-        for (int i = 0; i < 50; i++) if (p.mainFrame("https://dehkhoda.ut.ac.ir/__check/" + i, false)) loaded++;
+        for (int i = 0; i < 50; i++) if (p.navigation("https://dehkhoda.ut.ac.ir/__check/" + i, true, false)) loaded++;
         assertEquals(SitePolicy.LOADS_MAX, loaded);
     }
 
@@ -121,22 +141,53 @@ public class SitePolicyTest {
         assertTrue(p.subresource("https://cdn.example.net/jquery.js"));
     }
 
-    // The capture
+    // What else the site's page may do in the view
+
+    @Test public void aFrameOfTheChecksMayLoadButNotOnATap() {
+        SitePolicy p = ketab();
+        assertTrue(p.navigation("https://captcha.example.net/frame", false, false));
+        assertFalse(p.navigation("https://captcha.example.net/frame", false, true));
+        assertFalse(p.navigation("http://127.0.0.1:7654/", false, false));
+        assertFalse(p.navigation("file:///sdcard/x.html", false, false));
+    }
+
+    @Test public void noDownloadNoWindowNoPermissionNoFile() {
+        assertFalse(SitePolicy.MULTIPLE_WINDOWS);
+        assertFalse(SitePolicy.OPEN_WINDOWS);
+        assertFalse(SitePolicy.NEW_WINDOW);
+        assertFalse(SitePolicy.DOWNLOADS);
+        assertFalse(SitePolicy.FILE_ACCESS);
+        assertFalse(SitePolicy.CONTENT_ACCESS);
+        assertFalse(SitePolicy.GEOLOCATION);
+        assertFalse(SitePolicy.FILE_CHOOSER);
+        assertEquals(0, SitePolicy.PERMISSIONS_GRANTED.length);
+    }
+
+    // The capture: the one shape agreed with Parseh's link extension
+
+    private static final String BLOCK = "{\"key\":\"600015\",\"dictionary\":\"d\",\"headword\":\"" + KETAB
+            + "\",\"pron\":\"\",\"source\":\"s\",\"pos\":\"p\",\"body\":\"one || two\"}";
+
+    private static String entry(String blocks) {
+        return script("{\"state\":\"entry\",\"content\":{\"summary\":{\"shown\":1,\"total\":1},\"blocks\":[" + blocks + "]}}");
+    }
 
     @Test public void anEntryIsTaken() throws Exception {
-        JSONObject r = ketab().capture(script("{\"state\":\"entry\",\"html\":\"<div class=words-container>x</div>\","
-                + "\"heading\":\"Definition of " + KETAB + "\"}"), KETAB_URL);
+        JSONObject r = ketab().capture(entry(BLOCK), KETAB_URL);
         assertEquals("entry", r.getString("state"));
         assertEquals(KETAB, r.getString("word"));
         assertEquals("dehkhoda", r.getString("source"));
         assertEquals(KETAB_URL, r.getString("url"));
-        assertEquals("<div class=words-container>x</div>", r.getString("html"));
+        JSONObject block = r.getJSONObject("content").getJSONArray("blocks").getJSONObject(0);
+        assertEquals("one || two", block.getString("body"));
+        assertEquals("600015", block.getString("key"));
+        assertEquals(1, r.getJSONObject("content").getJSONObject("summary").getInt("total"));
     }
 
     @Test public void noResultsIsTaken() throws Exception {
-        JSONObject r = ketab().capture(script("{\"state\":\"absent\",\"html\":\"<div class=empty>No results found.</div>\"}"),
-                KETAB_URL);
+        JSONObject r = ketab().capture(script("{\"state\":\"absent\",\"content\":null}"), KETAB_URL);
         assertEquals("absent", r.getString("state"));
+        assertTrue(r.isNull("content"));
     }
 
     @Test public void notYetIsNotAnAnswer() {
@@ -146,35 +197,72 @@ public class SitePolicyTest {
     }
 
     @Test public void aCaptureFromAnotherPageIsNotTaken() {
-        String entry = script("{\"state\":\"entry\",\"html\":\"<p>x</p>\"}");
-        assertEquals(null, ketab().capture(entry, "https://dehkhoda.ut.ac.ir/__check/challenge"));
-        assertEquals(null, ketab().capture(entry, "https://example.org/en/dictionary/%DA%A9%D8%AA%D8%A7%D8%A8"));
+        assertEquals(null, ketab().capture(entry(BLOCK), "https://dehkhoda.ut.ac.ir/__check/challenge"));
+        assertEquals(null, ketab().capture(entry(BLOCK), "https://example.org/en/dictionary/%DA%A9%D8%AA%D8%A7%D8%A8"));
     }
 
-    @Test public void oneCaptureOnly() throws Exception {
+    @Test public void oneCaptureOnlyAndThenNothingLoads() throws Exception {
         SitePolicy p = ketab();
-        String entry = script("{\"state\":\"entry\",\"html\":\"<p>x</p>\"}");
-        assertEquals("entry", p.capture(entry, KETAB_URL).getString("state"));
-        assertEquals(null, p.capture(entry, KETAB_URL));
+        assertEquals("entry", p.capture(entry(BLOCK), KETAB_URL).getString("state"));
+        assertEquals(null, p.capture(entry(BLOCK), KETAB_URL));
         assertTrue(p.taken());
-        assertFalse("nothing loads once the page is taken", p.mainFrame(KETAB_URL, false));
+        assertFalse(p.navigation(KETAB_URL, true, false));
+        assertFalse(p.subresource("https://dehkhoda.ut.ac.ir/assets/site.css"));
+    }
+
+    @Test public void onlyTheAgreedFieldsGoOn() throws Exception {
+        String extra = BLOCK.replace("{\"key\"", "{\"html\":\"<script>x</script>\",\"key\"");
+        JSONObject block = ketab().capture(entry(extra), KETAB_URL).getJSONObject("content")
+                .getJSONArray("blocks").getJSONObject(0);
+        assertFalse(block.has("html"));
+        assertEquals(7, block.length());
     }
 
     @Test public void whatCannotBeReadSaysSo() throws Exception {
-        assertEquals("unreadable", ketab().capture(script("{\"state\":\"entry\"}"), KETAB_URL).getString("state"));
-        assertEquals("unreadable", ketab().capture(script("{\"state\":\"other\",\"html\":\"x\"}"), KETAB_URL)
-                .getString("state"));
-        assertEquals("unreadable", ketab().capture("\"not json\"", KETAB_URL).getString("state"));
-        String big = new String(new char[SitePolicy.HTML_MAX + 1]).replace('\0', 'x');
-        JSONObject r = ketab().capture(JSONObject.quote(new JSONObject().put("state", "entry").put("html", big).toString()),
-                KETAB_URL);
+        String[] bad = {
+            script("{\"state\":\"entry\"}"),
+            script("{\"state\":\"entry\",\"content\":{\"blocks\":[]}}"),
+            script("{\"state\":\"entry\",\"content\":{\"blocks\":[{\"body\":3}]}}"),
+            script("{\"state\":\"absent\",\"content\":{\"blocks\":[]}}"),
+            script("{\"state\":\"other\"}"),
+            script("{\"state\":\"unreadable\"}"),
+            "\"not json\"",
+            "42",
+        };
+        for (String raw : bad) assertEquals(raw, "unreadable", ketab().capture(raw, KETAB_URL).getString("state"));
+        StringBuilder many = new StringBuilder(BLOCK);
+        for (int i = 0; i < SitePolicy.BLOCKS_MAX; i++) many.append(',').append(BLOCK);
+        assertEquals("unreadable", ketab().capture(entry(many.toString()), KETAB_URL).getString("state"));
+        String big = new String(new char[SitePolicy.ANSWER_MAX]).replace('\0', 'x');
+        JSONObject r = ketab().capture(entry(BLOCK.replace("one || two", big)), KETAB_URL);
         assertEquals("unreadable", r.getString("state"));
-        assertFalse(r.has("html"));
+        assertFalse(r.has("content"));
     }
 
-    @Test public void closedAndRefusedAnswers() throws Exception {
+    @Test public void closedSaysWhichWord() throws Exception {
         assertEquals("closed", SitePolicy.closed("dehkhoda", KETAB).getString("state"));
         assertEquals(KETAB, SitePolicy.closed("dehkhoda", KETAB).getString("word"));
+    }
+
+    // The device suite's stand-in for the site (a debug build only: SiteFixture)
+
+    @Test public void theStandInIsOneLoopbackOriginAndNothingElse() {
+        SitePolicy p = new SitePolicy("dehkhoda", KETAB, "http://127.0.0.1:8765");
+        assertEquals("http://127.0.0.1:8765/en/dictionary/%DA%A9%D8%AA%D8%A7%D8%A8", p.start);
+        assertTrue(p.navigation(p.start, true, false));
+        assertTrue(p.subresource("http://127.0.0.1:8765/site.css"));
+        assertFalse(p.subresource("http://127.0.0.1:7654/"));
+        assertFalse(p.navigation(KETAB_URL, true, false));
+        assertFalse(p.subresource("https://dehkhoda.ut.ac.ir/assets/site.css"));
+        assertFalse("the stand-in loads nothing from anywhere else", p.subresource("https://cdn.example.net/x.js"));
+        for (String origin : new String[] {"https://dehkhoda.ut.ac.ir", "http://10.0.2.2:8765", "http://127.0.0.1",
+                "http://127.0.0.1:8765/", "http://localhost:8765", "http://127.0.0.1:99999", ""}) {
+            try {
+                new SitePolicy("dehkhoda", KETAB, origin);
+                fail("taken: " + origin);
+            } catch (IllegalArgumentException expected) { /* refused */ }
+        }
+        assertEquals(KETAB_URL, new SitePolicy("dehkhoda", KETAB, null).start);
     }
 
     // evaluateJavascript hands back the script's string value as a JSON string literal.

@@ -54,7 +54,8 @@ public final class SiteActivity extends Activity {
     private static final int LOOK_MS = 700;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private SitePolicy policy;
+    private volatile SitePolicy policy;   // shouldInterceptRequest reads it on the WebView's own thread
+    private String source, word;
     private WebView web;
     private String script;
     private boolean answered;
@@ -65,9 +66,10 @@ public final class SiteActivity extends Activity {
         // Below Android 9 a second process cannot have a WebView folder of its own: the app does not offer the view.
         if (android.os.Build.VERSION.SDK_INT < 28) { setResult(RESULT_CANCELED); finish(); return; }
         Intent asked = getIntent();
-        String source = asked.getStringExtra(EXTRA_SOURCE), word = asked.getStringExtra(EXTRA_WORD);
+        source = asked.getStringExtra(EXTRA_SOURCE);
+        word = asked.getStringExtra(EXTRA_WORD);
         try {
-            policy = new SitePolicy(source, word);
+            new SitePolicy(source, word);   // refused here, before anything is shown
             script = asset("site_capture.js");
         } catch (IllegalArgumentException | IOException e) {
             setResult(RESULT_CANCELED);
@@ -76,12 +78,34 @@ public final class SiteActivity extends Activity {
         }
         wipe(null);
         String name = asked.getStringExtra(EXTRA_NAME);
-        setContentView(layout((name == null || name.isEmpty() ? "Dehkhoda" : name) + " · " + policy.word));
-        if (policy.mainFrame(policy.start, false)) web.loadUrl(policy.start);
-        handler.postDelayed(look, LOOK_MS);
+        setContentView(layout((name == null || name.isEmpty() ? "Dehkhoda" : name) + " · " + word.trim()));
+        // A debug build may stand a fixture in for the site (SiteFixture); a release build has none. Asked off the
+        // main thread: the debug stand-in must answer its canary first, and anything else loads nothing.
+        new Thread(() -> {
+            String standIn;
+            try { standIn = SiteFixture.origin(getApplicationContext()); }
+            catch (IOException e) {
+                runOnUiThread(() -> answer(unreadable()));
+                return;
+            }
+            runOnUiThread(() -> begin(standIn));
+        }, "site-view").start();
         // Android 16 sends Back to this callback, not to onBackPressed, for an app that targets it.
         if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::close);
+    }
+
+    private void begin(String standIn) {
+        if (answered || web == null || isFinishing()) return;
+        policy = new SitePolicy(source, word, standIn);
+        if (policy.navigation(policy.start, true, false)) web.loadUrl(policy.start);
+        handler.postDelayed(look, LOOK_MS);
+    }
+
+    private JSONObject unreadable() {
+        JSONObject o = SitePolicy.closed(source, word);
+        try { o.put("state", "unreadable"); } catch (org.json.JSONException ignored) { /* a fixed key */ }
+        return o;
     }
 
     private ViewGroup layout(String title) {
@@ -108,37 +132,42 @@ public final class SiteActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);           // the site's check needs it
         s.setDomStorageEnabled(true);           // wiped with the rest
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
+        s.setAllowFileAccess(SitePolicy.FILE_ACCESS);
+        s.setAllowContentAccess(SitePolicy.CONTENT_ACCESS);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setSupportMultipleWindows(false);
-        s.setJavaScriptCanOpenWindowsAutomatically(false);
-        s.setGeolocationEnabled(false);
+        s.setSupportMultipleWindows(SitePolicy.MULTIPLE_WINDOWS);
+        s.setJavaScriptCanOpenWindowsAutomatically(SitePolicy.OPEN_WINDOWS);
+        s.setGeolocationEnabled(SitePolicy.GEOLOCATION);
         web.setBackgroundColor(Color.WHITE);
-        web.setDownloadListener((url, agent, disposition, mime, length) -> { /* the view downloads nothing */ });
+        // The view downloads nothing: a download the page asks for is dropped (SitePolicy.DOWNLOADS).
+        web.setDownloadListener((url, agent, disposition, mime, length) -> { });
         web.setWebChromeClient(new WebChromeClient() {
-            @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                if (SitePolicy.PERMISSIONS_GRANTED.length == 0) request.deny();
+            }
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
-                cb.invoke(origin, false, false);
+                cb.invoke(origin, SitePolicy.GEOLOCATION, false);
             }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<android.net.Uri[]> files,
-                                                       FileChooserParams params) { return false; }
+                                                       FileChooserParams params) { return SitePolicy.FILE_CHOOSER; }
+            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture,
+                                                    android.os.Message message) { return SitePolicy.NEW_WINDOW; }
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String url = request.getUrl().toString();
-                if (request.isForMainFrame()) return !policy.mainFrame(url, request.hasGesture());
-                return policy.taken() || !policy.subresource(url);
+                return policy == null || !policy.navigation(request.getUrl().toString(), request.isForMainFrame(),
+                        request.hasGesture());
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (!policy.taken() && policy.subresource(request.getUrl().toString())) return null;
+                SitePolicy p = policy;   // read on the WebView's own thread
+                if (p != null && p.subresource(request.getUrl().toString())) return null;
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null,
                         new ByteArrayInputStream(new byte[0]));
             }
             @Override public void onPageFinished(WebView view, String url) { look(); }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 web = null;   // the renderer's WebView cannot be used again
-                answer(SitePolicy.closed(policy.key, policy.word));
+                answer(unreadable());
                 return true;
             }
         });
@@ -148,7 +177,7 @@ public final class SiteActivity extends Activity {
 
     private void look() {
         handler.removeCallbacks(look);
-        if (answered || web == null) return;
+        if (answered || web == null || policy == null) return;
         String url = web.getUrl();
         web.evaluateJavascript(script, raw -> {
             if (answered) return;
@@ -166,7 +195,7 @@ public final class SiteActivity extends Activity {
         finish();
     }
 
-    private void close() { answer(SitePolicy.closed(policy.key, policy.word)); }
+    private void close() { answer(SitePolicy.closed(source, word == null ? null : word.trim())); }
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { close(); }
