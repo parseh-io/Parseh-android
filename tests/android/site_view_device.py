@@ -230,6 +230,115 @@ def words_asked(rows):
     return [r["path"] for r in rows if r["path"].startswith("/en/dictionary/")]
 
 
+def check(target, page, stack, app, port=18765, leak_port=18766):
+    """The nine cells, on a Parseh already installed from APP and open on PAGE (acceptance.py --only site-view, or
+    run() below). The stand-in and its two reverse port forwards are this suite's own, opened and removed on STACK."""
+    assert int(target.adb("shell", "getprop", "ro.build.version.sdk")) >= 28, "the view needs Android 9 or later"
+    assert "DEBUGGABLE" in target.adb("shell", "dumpsys", "package", APP), (
+        "not a debug build: it would show the real site; stopped")
+    origin = f"http://127.0.0.1:{port}"
+    stand, leak = Stand(port, leak_port), Leak()
+    stand.serve(stack, port)
+    leak.serve(stack, leak_port)
+    with urlopen(origin + CANARY, timeout=5) as r:
+        assert r.read().decode() == stand.token, "the stand-in does not answer on this host"
+    for forward in (port, leak_port):
+        target.adb("reverse", "--no-rebind", f"tcp:{forward}", f"tcp:{forward}")
+        stack.callback(target.adb, "reverse", "--remove", f"tcp:{forward}", check=False)
+    assert page.js("ParsehApp.onlineDictionary.sources()") == ["dehkhoda"]
+
+    def checked_press(word, during=None):
+        mark = stand.mark()
+        slot = press(page, word)
+        if during:
+            during()
+        got = answer(page, slot)
+        rows = stand.since(mark)
+        assert rows and rows[0]["path"] == CANARY, ("the canary first", rows[:3])
+        return got, rows
+
+    # 1. A wrong token: nothing loads.
+    write_file(target, origin, "0" * 32)
+    mark = stand.mark()
+    got = answer(page, press(page, ENTRY))
+    assert got["state"] == "unreadable", got
+    assert [r["path"] for r in stand.since(mark)] == [CANARY], stand.since(mark)
+    print("PASS: 1. wrong canary: unreadable, nothing loaded", flush=True)
+    write_file(target, origin, stand.token)
+
+    # 2. One press, one page, one capture.
+    got, rows = checked_press(ENTRY)
+    assert got["state"] == "entry" and got["word"] == ENTRY and got["source"] == "dehkhoda", got
+    assert got["url"] == origin + "/en/dictionary/" + quote(ENTRY, safe=""), got["url"]
+    blocks = got["content"]["blocks"]
+    assert [b["key"] for b in blocks] == ["1001", "1002"], blocks
+    assert set(blocks[0]) == {"key", "dictionary", "headword", "pron", "source", "pos", "body"}, blocks[0]
+    assert "||" in blocks[0]["body"], blocks[0]
+    assert words_asked(rows) == ["/en/dictionary/" + ENTRY], words_asked(rows)
+    view_gone(target)
+    report = until("the page's report", lambda: next((r for r in stand.log if r["path"] == "/report"), None), 10)
+    assert report["query"] == "app=undefined&host=undefined&player=undefined", report
+    print("PASS: 2. one press, one page, one capture; the site's page saw nothing of the app", flush=True)
+
+    # 3. No results.
+    got, _ = checked_press(ABSENT)
+    assert got["state"] == "absent" and got["content"] is None, got
+    print("PASS: 3. absent", flush=True)
+
+    # 4. Taps on a word's page do nothing; the capture comes when the list draws.
+    def taps():
+        view = site_page(target, stack)
+        until("the late page", lambda: view.cdp("Runtime.evaluate", expression="!!document.querySelector('#pop')",
+                                                returnByValue=True)["result"]["value"], 30)
+        for selector in ("#link", "#other", "#pop", "#file"):
+            tap(view, selector)
+    got, rows = checked_press(LATE, taps)
+    assert got["state"] == "entry", got
+    asked = [r["path"] for r in rows]
+    for never in ("/en/about", "/en/dictionary/" + OTHER, "/en/popup", "/file.bin"):
+        assert never not in asked, (never, asked)
+    print("PASS: 4. link, other word, pop-up, download: none loaded; captured when the list drew", flush=True)
+
+    # 5. A check that passes by itself, and one passed by hand.
+    got, rows = checked_press(AUTO)
+    assert got["state"] == "entry" and words_asked(rows).count("/en/dictionary/" + AUTO) == 2, rows
+    got, rows = checked_press(HAND, lambda: tap(site_page(target, stack), "#verify"))
+    assert got["state"] == "entry" and "/__check/verify" in [r["path"] for r in rows], rows
+    print("PASS: 5. the check, by itself and by hand", flush=True)
+
+    # 6. Nothing kept: the stand-in set cookies on every word page; the next press sends none.
+    _, rows = checked_press(ABSENT)
+    assert all(not r["cookie"] for r in rows), rows
+    _, rows = checked_press(AUTO)
+    assert not rows[1]["cookie"], "the check's pass is not kept either: " + str(rows[:3])
+    print("PASS: 6. no cookie kept between presses", flush=True)
+
+    # 7. The device's own addresses.
+    assert leak.hits == [], leak.hits
+    print("PASS: 7. nothing reached another loopback port", flush=True)
+
+    # 8. Back.
+    slot = press(page, LATE)
+    site_page(target, stack)
+    target.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    assert answer(page, slot)["state"] == "closed"
+    print("PASS: 8. Back: closed", flush=True)
+    # 9. A check that never passes: the view gives up after 90 seconds.
+    slot = press(page, NEVER)
+    view = site_page(target, stack)
+    started = time.monotonic()
+    until("the give-up", lambda: "did not appear" in target.adb("shell", "uiautomator", "dump", "/dev/tty",
+                                                                 check=False), 120)
+    assert time.monotonic() - started >= 85, "gave up early"
+    mark = stand.mark()
+    time.sleep(5)
+    assert stand.since(mark) == [], stand.since(mark)
+    target.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    assert answer(page, slot)["state"] == "unreadable"
+    print("PASS: 9. gave up after 90 s with a plain line; Back: unreadable", flush=True)
+    assert stand.unknown == [], stand.unknown
+    print("PASS: the site view on the stand-in", flush=True)
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--serial", required=True)
@@ -239,119 +348,13 @@ def run():
     args = parser.parse_args()
     target = Target(args.serial)
     assert target.adb("shell", "getprop", "ro.kernel.qemu") == "1", "use a disposable emulator"
-    assert int(target.adb("shell", "getprop", "ro.build.version.sdk")) >= 28, "the view needs Android 9 or later"
     assert "package:" + APP not in target.adb("shell", "pm", "list", "packages", APP).splitlines(), (
         "Use a fresh disposable emulator with Parseh uninstalled")
-    origin = f"http://127.0.0.1:{args.port}"
     with ExitStack() as stack:
-        stand, leak = Stand(args.port, args.leak_port), Leak()
-        stand.serve(stack, args.port)
-        leak.serve(stack, args.leak_port)
-        with urlopen(origin + CANARY, timeout=5) as r:
-            assert r.read().decode() == stand.token, "the stand-in does not answer on this host"
         target.adb("install", "-t", str(args.app))
         stack.callback(target.adb, "uninstall", APP, check=False)
-        flags = target.adb("shell", "dumpsys", "package", APP)
-        assert "DEBUGGABLE" in flags, "not a debug build: it would show the real site; stopped"
-        for port in (args.port, args.leak_port):
-            target.adb("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
-            stack.callback(target.adb, "reverse", "--remove", f"tcp:{port}", check=False)
         target.open()
-        page = target.page(stack)
-        assert page.js("ParsehApp.onlineDictionary.sources()") == ["dehkhoda"]
-
-        def checked_press(word, during=None):
-            mark = stand.mark()
-            slot = press(page, word)
-            if during:
-                during()
-            got = answer(page, slot)
-            rows = stand.since(mark)
-            assert rows and rows[0]["path"] == CANARY, ("the canary first", rows[:3])
-            return got, rows
-
-        # 1. A wrong token: nothing loads.
-        write_file(target, origin, "0" * 32)
-        mark = stand.mark()
-        got = answer(page, press(page, ENTRY))
-        assert got["state"] == "unreadable", got
-        assert [r["path"] for r in stand.since(mark)] == [CANARY], stand.since(mark)
-        print("1. wrong canary: unreadable, nothing loaded", flush=True)
-        write_file(target, origin, stand.token)
-
-        # 2. One press, one page, one capture.
-        got, rows = checked_press(ENTRY)
-        assert got["state"] == "entry" and got["word"] == ENTRY and got["source"] == "dehkhoda", got
-        assert got["url"] == origin + "/en/dictionary/" + quote(ENTRY, safe=""), got["url"]
-        blocks = got["content"]["blocks"]
-        assert [b["key"] for b in blocks] == ["1001", "1002"], blocks
-        assert set(blocks[0]) == {"key", "dictionary", "headword", "pron", "source", "pos", "body"}, blocks[0]
-        assert "||" in blocks[0]["body"], blocks[0]
-        assert words_asked(rows) == ["/en/dictionary/" + ENTRY], words_asked(rows)
-        view_gone(target)
-        report = until("the page's report", lambda: next((r for r in stand.log if r["path"] == "/report"), None), 10)
-        assert report["query"] == "app=undefined&host=undefined&player=undefined", report
-        print("2. one press, one page, one capture; the site's page saw nothing of the app", flush=True)
-
-        # 3. No results.
-        got, _ = checked_press(ABSENT)
-        assert got["state"] == "absent" and got["content"] is None, got
-        print("3. absent", flush=True)
-
-        # 4. Taps on a word's page do nothing; the capture comes when the list draws.
-        def taps():
-            view = site_page(target, stack)
-            until("the late page", lambda: view.cdp("Runtime.evaluate", expression="!!document.querySelector('#pop')",
-                                                    returnByValue=True)["result"]["value"], 30)
-            for selector in ("#link", "#other", "#pop", "#file"):
-                tap(view, selector)
-        got, rows = checked_press(LATE, taps)
-        assert got["state"] == "entry", got
-        asked = [r["path"] for r in rows]
-        for never in ("/en/about", "/en/dictionary/" + OTHER, "/en/popup", "/file.bin"):
-            assert never not in asked, (never, asked)
-        print("4. link, other word, pop-up, download: none loaded; captured when the list drew", flush=True)
-
-        # 5. A check that passes by itself, and one passed by hand.
-        got, rows = checked_press(AUTO)
-        assert got["state"] == "entry" and words_asked(rows).count("/en/dictionary/" + AUTO) == 2, rows
-        got, rows = checked_press(HAND, lambda: tap(site_page(target, stack), "#verify"))
-        assert got["state"] == "entry" and "/__check/verify" in [r["path"] for r in rows], rows
-        print("5. the check, by itself and by hand", flush=True)
-
-        # 6. Nothing kept: the stand-in set cookies on every word page; the next press sends none.
-        _, rows = checked_press(ABSENT)
-        assert all(not r["cookie"] for r in rows), rows
-        _, rows = checked_press(AUTO)
-        assert not rows[1]["cookie"], "the check's pass is not kept either: " + str(rows[:3])
-        print("6. no cookie kept between presses", flush=True)
-
-        # 7. The device's own addresses.
-        assert leak.hits == [], leak.hits
-        print("7. nothing reached another loopback port", flush=True)
-
-        # 8. Back.
-        slot = press(page, LATE)
-        site_page(target, stack)
-        target.adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        assert answer(page, slot)["state"] == "closed"
-        print("8. Back: closed", flush=True)
-        # 9. A check that never passes: the view gives up after 90 seconds.
-        slot = press(page, NEVER)
-        view = site_page(target, stack)
-        started = time.monotonic()
-        until("the give-up", lambda: "did not appear" in target.adb("shell", "uiautomator", "dump", "/dev/tty",
-                                                                     check=False), 120)
-        assert time.monotonic() - started >= 85, "gave up early"
-        mark = stand.mark()
-        time.sleep(5)
-        assert stand.since(mark) == [], stand.since(mark)
-        target.adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        assert answer(page, slot)["state"] == "unreadable"
-        print("9. gave up after 90 s with a plain line; Back: unreadable", flush=True)
-        assert stand.unknown == [], stand.unknown
-        print("PASS: the site view on the stand-in", flush=True)
-
+        check(target, target.page(stack), stack, args.app, args.port, args.leak_port)
 
 if __name__ == "__main__":
     run()

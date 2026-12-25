@@ -79,6 +79,7 @@ Some dictionaries have a site that a program cannot read: Dehkhoda answers a pro
 - The view loads nothing unless the stand-in answers its canary with that token.
 - The suite refuses an APK that is not debuggable, and checks that the canary comes before every word page.
 - The release and provisional builds' `SiteFixture` return null. The release check's host part runs `tools/release_fixture_check.py` on the unsigned APK, and sees the same check find the debug APK's stand-in.
+- The release check runs the suite as `site-view` in its default set and in every cell (`acceptance.py --only site-view`), held to its ten PASS lines. The suite opens and removes its own two reverse port forwards, 18765 and 18766.
 
 ## Lane C checks
 

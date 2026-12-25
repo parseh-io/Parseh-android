@@ -12,5 +12,6 @@
   "responsive": 1,
   "work-cards": 3,
   "locked-sync-hourly": 1,
-  "export-recovery": 1
+  "export-recovery": 1,
+  "site-view": 10
 }

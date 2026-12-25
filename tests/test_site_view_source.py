@@ -143,5 +143,32 @@ class TheBuiltApkHasNone(unittest.TestCase):
             self.assertNotEqual(check.main([str(apk)]), 0)
 
 
+class TheReleaseCheckRunsIt(unittest.TestCase):
+    """The one release command runs the site suite as "site-view" (tests-android's listing: acceptance.py's --only,
+    tools/release_scope.py, tests/android/expected-passes.json), and the suite keeps its own two port forwards."""
+
+    def test_acceptance_dispatches_site_view(self):
+        text = (ROOT / "tests/android/acceptance.py").read_text()
+        self.assertRegex(text, r'"site-view"')
+        self.assertRegex(text, r'args\.only == "site-view":\s*\n\s*from site_view_device import check')
+
+    def test_the_suite_opens_and_removes_its_own_reverse_ports(self):
+        text = (ROOT / "tests/android/site_view_device.py").read_text()
+        check = text[text.index("def check("):text.index("\ndef run(")]
+        self.assertIn("for forward in (port, leak_port):", check)
+        self.assertIn('target.adb("reverse", "--no-rebind", f"tcp:{forward}", f"tcp:{forward}")', check)
+        self.assertIn('stack.callback(target.adb, "reverse", "--remove", f"tcp:{forward}", check=False)', check)
+
+    def test_it_is_a_default_suite_held_to_its_ten_passes(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import release_scope
+        finally:
+            sys.path.pop(0)
+        self.assertIn("site-view", release_scope.DEFAULT_SUITES)
+        import json
+        self.assertEqual(json.loads((ROOT / "tests/android/expected-passes.json").read_text())["site-view"], 10)
+
+
 if __name__ == "__main__":
     unittest.main()
