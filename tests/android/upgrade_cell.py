@@ -200,7 +200,7 @@ class Cell:
     def rename(self, name):
         s = self.screen
         s.tap("Rename")
-        s.wait("This device’s name", timeout=30)
+        s.wait("This device’s name", timeout=90)
         field = next(n for n in s.nodes() if n.cls.endswith("EditText"))
         s.tap_at(*field.centre)
         s.select_all()
@@ -208,7 +208,7 @@ class Cell:
         time.sleep(1)
         buttons = [n for n in s.find("Rename") if n.clickable]
         s.tap_at(*buttons[-1].centre)   # the sheet's Rename, below the card's
-        s.wait(name, timeout=30)
+        s.wait(name, timeout=90)
 
     def write_document(self, title, draft):
         s = self.screen

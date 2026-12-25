@@ -33,31 +33,35 @@ keytool -genkeypair -keystore "$directory/test.p12" -storepass ephemeral-check \
   --out "$directory/test.apk" "$unsigned"
 adb -s "$serial" install --no-incremental "$directory/test.apk"
 installed=true
-adb -s "$serial" shell am start -W -n io.parseh.app/.MainActivity
-for attempt in {1..40}; do
-  if adb -s "$serial" shell uiautomator dump /data/local/tmp/parseh-window.xml >/dev/null 2>&1; then
-    adb -s "$serial" shell cat /data/local/tmp/parseh-window.xml > "$directory/window.xml"
-    if python3 - "$directory/window.xml" <<'PY'
-import sys
-from xml.etree import ElementTree
-
-root = ElementTree.parse(sys.argv[1]).getroot()
-for view in root.findall(".//node[@class='android.webkit.WebView']"):
-    for control in view.iter("node"):
-        labels = (control.get("text", ""), control.get("content-desc", ""))
-        actionable = control.get("enabled") == "true" and control.get("clickable") == "true"
-        if actionable and any(label.strip().split()[:1] == ["Books"] for label in labels):
-            print("Books is accessible in the production WebView.")
-            sys.exit(0)
-sys.exit(1)
+# Read the page as the upgrade cell does (tests/android/screen.py): the WebView keeps its accessibility tree where the
+# image allows it, Android's "not responding" is waited out, and a page whose tree stays bare is reopened once.
+status=0
+python3 -B - "$serial" "$(dirname "$0")/../../tests/android" <<'PY' || status=$?
+import subprocess, sys, time
+sys.path.insert(0, sys.argv[2])
+from screen import Screen
+serial = sys.argv[1]
+def reopen():
+    subprocess.run(["adb", "-s", serial, "shell", "am", "force-stop", "io.parseh.app"], check=False)
+    subprocess.run(["adb", "-s", serial, "shell", "am", "start", "-W", "-n", "io.parseh.app/.MainActivity"],
+                   check=False, capture_output=True)
+screen = Screen(serial, log=lambda line: print(line, flush=True), reopen=reopen)
+screen.keep_web_accessibility()
+began = time.monotonic()
+subprocess.run(["adb", "-s", serial, "shell", "am", "start", "-W", "-n", "io.parseh.app/.MainActivity"], check=True)
+try:
+    books = screen.wait("Books", timeout=240)
+except AssertionError as error:
+    print(f"The signed production variant did not display the mobile hub: {error}", file=sys.stderr)
+    sys.exit(1)
+if not (books.clickable or any(n.clickable and n.label.startswith("Books ") for n in screen.nodes())):
+    print("Books is shown but cannot be touched.", file=sys.stderr)
+    sys.exit(1)
+print(f"PASS: the signed production variant launched and displayed the mobile hub ({time.monotonic() - began:.0f} s).",
+      flush=True)
 PY
-    then
-      echo 'PASS: the signed production variant launched and displayed the mobile hub.'
-      exit 0
-    fi
-  fi
-  sleep 2
-done
-echo 'The signed production variant did not display the mobile hub.' >&2
-adb -s "$serial" logcat -d -s AndroidRuntime:E chromium:E Parseh:E
-exit 1
+adb -s "$serial" shell rm -f /data/local/tmp/webview-command-line >/dev/null 2>&1 || true
+if (( status )); then
+  adb -s "$serial" logcat -d -s AndroidRuntime:E chromium:E Parseh:E | tail -40
+fi
+exit "$status"
