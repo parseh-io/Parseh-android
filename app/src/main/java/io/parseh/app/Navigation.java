@@ -10,7 +10,9 @@ final class Navigation {
 
     // The shelves the hub opens. Back there leaves Parseh as it is, like the hub itself.
     static final List<String> TOP = Arrays.asList(
-            "/", "/m/books/", "/m/videos/", "/m/docs/", "/m/decks/", "/studio/", "/exercises/", "/later/");
+            "/", "/m/books/", "/m/videos/", "/m/docs/", "/m/decks/", "/studio/", "/exercises/", "/later/",
+            // Parseh a0.8.7: the Dictionary door (Parseh's docs/dictionary.md, "On a device").
+            "/dictionary/");
 
     /** The page above PATH: its nearest shelf or section, or null on the hub and the top-level shelves. */
     static String parentOf(String path) {

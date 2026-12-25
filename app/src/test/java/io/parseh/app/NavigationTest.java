@@ -26,4 +26,11 @@ public class NavigationTest {
         assertEquals("/studio/", Navigation.parentOf("/studio/doc/lesson-1/"));
         assertEquals("/", Navigation.parentOf("/words/fa/"));
     }
+
+    // Parseh a0.8.7's Dictionary door (Parseh's docs/dictionary.md, "On a device"): a shelf of the hub's.
+    @Test public void theDictionaryDoorIsAShelf() {
+        assertNull(Navigation.parentOf("/dictionary/"));
+        assertEquals("/dictionary/", Navigation.parentOf("/dictionary/fa/"));
+        assertEquals("/dictionary/", Navigation.parentOf("/dictionary/fa/e/fa.wiktionary:123"));
+    }
 }
