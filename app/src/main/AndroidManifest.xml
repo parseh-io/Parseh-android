@@ -58,6 +58,11 @@
                 <data android:mimeType="text/json"/>
             </intent-filter>
         </activity>
+        <!-- An online dictionary's own page of one word (SiteActivity, Parseh's docs/dictionary.md): a process and a
+             WebView folder of its own, wiped when it opens and when it ends; not exported, no bridge. -->
+        <activity android:name=".SiteActivity" android:exported="false" android:process=":site"
+            android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"/>
         <service android:name=".EngineService" android:exported="false" android:process=":engine"
             android:foregroundServiceType="dataSync|specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

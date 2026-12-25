@@ -89,7 +89,8 @@ final class AndroidBridge {
         String version = owner.getPackageManager().getPackageInfo(owner.getPackageName(), 0).versionName;
         script.append('(').append(JSONObject.quote(Engine.deviceId(owner))).append(',')
                 .append(JSONObject.quote(version)).append(',').append(owner.needsJobPermission()).append(',')
-                .append(PlayerHost.offered(owner)).append(',').append(true).append(");");
+                .append(PlayerHost.offered(owner)).append(',').append(true).append(',')
+                .append(android.os.Build.VERSION.SDK_INT >= 28).append(");");
         WebViewCompat.addWebMessageListener(web, "ParsehHost", Collections.singleton(origin),
                 (view, message, source, main, proxy) -> {
                     if (closed || !main || !owner.sameOrigin(source)) return;
@@ -135,6 +136,11 @@ final class AndroidBridge {
             case "layout": activity.deliverInsets(); reply.done(null); break;
             // The video door's YouTube player, in a WebView of its own under this page (PlayerHost).
             case "player": reply.done(activity.player().handle(args, reply.port)); break;
+            // An online dictionary's own page of one word, in the site view (SiteActivity); one at a time.
+            case "site":
+                if (!activity.lookUpSite(args.optString("source"), args.optString("word"), reply::done))
+                    throw new IllegalStateException("A dictionary's page is open already");
+                break;
             // The app's translator: OPUS-MT's models in ONNX Runtime, in a process of its own (TranslatorService).
             case "translator":
                 if (translator == null) translator = new Translator(activity);

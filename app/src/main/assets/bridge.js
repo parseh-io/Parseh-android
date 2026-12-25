@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Called by the shell at document start only on the embedded server's origin.
-(function installAndroidBridge(deviceId, version, checkJobs, playerOffered, translatorOffered) {
+(function installAndroidBridge(deviceId, version, checkJobs, playerOffered, translatorOffered, siteOffered) {
     if (self !== top) return;
     const port = window.ParsehHost;
     const pending = new Map();
@@ -89,8 +89,16 @@
             : Promise.reject(Object.assign(new Error('texts is a list of strings'), {code: 'runtime'})),
         unload: () => call('translator', {op: 'unload'}).then(() => undefined)
     });
+    // An online dictionary a program cannot read (Parseh's docs/dictionary.md, "Online dictionaries"; Dehkhoda): the
+    // app shows the site's own page of the one word, the person passes its check if one appears, and the page's main
+    // content comes back once: {state: "entry" | "absent", source, word, url, html, heading?}, or {state: "closed"} /
+    // {state: "unreadable"}. The app makes the address from the word; nothing of the site is kept (SiteActivity).
+    const onlineDictionary = !siteOffered ? undefined : Object.freeze({
+        sources: () => ['dehkhoda'],
+        lookUp: (source, word) => call('site', {source: String(source), word: String(word)})
+    });
     window.ParsehApp = Object.freeze({
-        player, translator,
+        player, translator, onlineDictionary,
         deviceId: () => deviceId, version: () => version, pickFile,
         save: (name, mime, bytes) => transfer('save', name, mime, bytes, ''),
         share: (name, mime, bytes, text) => transfer('share', name, mime, bytes, text || ''),

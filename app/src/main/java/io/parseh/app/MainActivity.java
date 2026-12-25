@@ -86,6 +86,21 @@ public class MainActivity extends ComponentActivity {
                 notifyAnswer = null;
                 if (answer != null) answer.accept(ok);
             });
+    // The site view's answer goes to the page that asked (AndroidBridge "site"); one view at a time.
+    private java.util.function.Consumer<Object> siteAnswer;
+    private String siteSource, siteWord;
+    private final ActivityResultLauncher<Intent> askSite = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                java.util.function.Consumer<Object> answer = siteAnswer;
+                siteAnswer = null;
+                if (answer == null) return;
+                String said = result.getData() == null ? null
+                        : result.getData().getStringExtra(SiteActivity.EXTRA_ANSWER);
+                Object value;
+                try { value = said == null ? SitePolicy.closed(siteSource, siteWord) : new org.json.JSONObject(said); }
+                catch (org.json.JSONException e) { value = SitePolicy.closed(siteSource, siteWord); }
+                answer.accept(value);
+            });
     private long rendererGoneAt;
     private String rendererGonePage;
 
@@ -476,6 +491,19 @@ public class MainActivity extends ComponentActivity {
     }
 
     FileDoors files() { return files; }
+
+    /** Opens the site view on SOURCE's page of WORD; false while one is open. A source or word SitePolicy refuses throws. */
+    boolean lookUpSite(String source, String word, java.util.function.Consumer<Object> answer) {
+        if (Build.VERSION.SDK_INT < 28) throw new IllegalStateException("Not on this Android version");
+        SitePolicy policy = new SitePolicy(source, word);
+        if (siteAnswer != null) return false;
+        siteAnswer = answer;
+        siteSource = policy.key;
+        siteWord = policy.word;
+        askSite.launch(new Intent(this, SiteActivity.class)
+                .putExtra(SiteActivity.EXTRA_SOURCE, policy.key).putExtra(SiteActivity.EXTRA_WORD, policy.word));
+        return true;
+    }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);

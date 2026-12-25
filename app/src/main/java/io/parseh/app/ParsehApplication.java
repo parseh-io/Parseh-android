@@ -37,9 +37,14 @@ public final class ParsehApplication extends Application implements Configuratio
     private static final String LAST_FORCE_STOP = "last_force_stop_ms";
     // The description reads "[REMOVE TASK] remove task" on Android 16; a force stop's is "[FORCE STOP] stop <package> …".
     private static final String REMOVED_FROM_RECENTS = "remove task";
+    static final String SITE_PROCESS = ":site";
 
     @Override public void onCreate() {
         super.onCreate();
+        // The site view's process keeps its WebView data apart from the pages' (SiteActivity); before any WebView there.
+        if (Build.VERSION.SDK_INT >= 28 && Application.getProcessName().endsWith(SITE_PROCESS)) {
+            android.webkit.WebView.setDataDirectorySuffix("site");
+        }
         if (Build.VERSION.SDK_INT >= 30 && getPackageName().equals(Application.getProcessName())) {
             forgetRemovalsFromRecents();
         }
