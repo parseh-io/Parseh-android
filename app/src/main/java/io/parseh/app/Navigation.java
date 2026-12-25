@@ -12,7 +12,9 @@ final class Navigation {
     static final List<String> TOP = Arrays.asList(
             "/", "/m/books/", "/m/videos/", "/m/docs/", "/m/decks/", "/studio/", "/exercises/", "/later/",
             // Parseh a0.8.7: the Dictionary door (Parseh's docs/dictionary.md, "On a device").
-            "/dictionary/");
+            "/dictionary/",
+            // Parseh a0.8.7: the Texts shelf, at /texts/ in the app too (Parseh's docs/app.md, "The Texts shelf in the app").
+            "/texts/");
 
     /** The page above PATH: its nearest shelf or section, or null on the hub and the top-level shelves. */
     static String parentOf(String path) {

@@ -33,4 +33,11 @@ public class NavigationTest {
         assertEquals("/dictionary/", Navigation.parentOf("/dictionary/fa/"));
         assertEquals("/dictionary/", Navigation.parentOf("/dictionary/fa/e/fa.wiktionary:123"));
     }
+
+    // Parseh a0.8.7's Texts shelf (Parseh's docs/app.md, "The Texts shelf in the app"): /texts/, no /m/, a shelf of the hub's.
+    @Test public void theTextsShelfIsAShelf() {
+        assertNull(Navigation.parentOf("/texts/"));
+        assertEquals("/texts/", Navigation.parentOf("/texts/persian/0123456789ab/"));
+        assertEquals("/texts/", Navigation.parentOf("/texts/arabic-egy/0123456789ab/"));
+    }
 }
