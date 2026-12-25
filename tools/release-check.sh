@@ -137,6 +137,10 @@ host "payload matches $variant checksum" bash -c \
   "test \"\$(unzip -p '$unsigned' assets/parseh.zip | sha256sum | cut -d' ' -f1)\" = \"$sha\""
 host "16 KB zip alignment" "$tools/zipalign" -c -P 16 4 "$unsigned"
 host "16 KB ELF alignment" python3 -B tools/native_alignment.py "$unsigned"
+# The device suite's stand-in for an online dictionary's site is the debug build's alone (SiteFixture): none of it in
+# the APK people install, and the check is seen to find it in the debug APK, so it is not passing by finding nothing.
+host "no site stand-in in the $variant APK" python3 -B tools/release_fixture_check.py "$unsigned"
+host "the site stand-in check finds the debug APK's" bash -c "! python3 -B tools/release_fixture_check.py '$app'"
 if [[ $variant == provisional ]]; then
   host "provisional identity" python3 -c 'from tools.release_apk import check_identity; import sys; check_identity(*sys.argv[1:])' \
     "$unsigned" "$tag" "$(basename "$archive" .zip | cut -d- -f2)" "$sha"
