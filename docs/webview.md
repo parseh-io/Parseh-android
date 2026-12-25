@@ -43,6 +43,24 @@ Observed on 10 December 2026 on a Google APIs x86_64 emulator, Android 16 (API 3
 
 From build 8, the bridge adds `ParsehApp.translator` with `about()`, `load(model, spec)`, `translate(model, spec, texts)` and `unload()`. Each call answers a Promise, and a failure rejects with an `Error` whose `code` is `memory`, `files` or `runtime`. Calls go over the same `ParsehHost` channel as the rest of the bridge. A reply to a page that has gone is dropped, and a list of sentences is not continued for it. The model runs in the app's `:translator` process, one model at a time, off the main thread. [The app's translator](translator.md) · [Device check](../tests/android/translator_device.py)
 
+## An online dictionary's own page (Parseh a0.8.7)
+
+Some dictionaries have a site that a program cannot read: Dehkhoda answers a program with a browser check. On those sites, Parseh's Dictionary door reads one word at a time from the site's own page, in a view the person sees. From build 12, the bridge adds `ParsehApp.onlineDictionary` on Android 9 and later: `sources()` and `lookUp(source, word)`. The only source is `dehkhoda`. One press opens one page and makes one capture. [Site view](../app/src/main/java/io/parseh/app/SiteActivity.java) · [Its limits](../app/src/main/java/io/parseh/app/SitePolicy.java) · [The capture](../app/src/main/assets/site_capture.js)
+
+- **The address is the app's own.** The app builds `https://dehkhoda.ut.ac.ir/en/dictionary/<word>` from the word, and a page never hands the app an address. A word with `/`, `\`, `?`, `#`, `%` or a control character is refused. So is a word longer than 64 characters.
+- **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. The person passes the site's check there if one appears. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
+- **Nothing else is followed.**
+  - A link the person taps is not followed.
+  - No second word is loaded: no other `/dictionary/` page of the site.
+  - Only the site's own redirects on its own host go through (the check), at most eight loads.
+  - The view loads nothing from the device's own addresses, private networks, address literals of IPv6, other spellings of an address, or the app's host `io.parseh.app`.
+  - It opens no window, downloads nothing and grants no permission.
+- **One capture.** When the word's page holds the entries (`.words-container [data-key] .word-wrapper`) or the site's "No results found." (`.empty`), the app takes the content of `section > .words-container` once. It drops the site's scripts, styles, frames and forms. The page gets `{state: "entry" | "absent", source, word, url, html, heading}`, with `html` at most 200,000 characters, and the view closes. A capture the app cannot read answers `{state: "unreadable"}`.
+- **Nothing of the site is kept.** The view runs in the app's `:site` process. That process has a WebView data folder of its own (`WebView.setDataDirectorySuffix`), so the site never shares cookies or storage with Parseh's pages. Its cookies, storage and HTTP authentication are wiped when the view opens and when it ends, and its cache when it ends. The view has no bridge. The capture goes back only to the Parseh page that asked, on the device's own server.
+- One view is open at a time: a second `lookUp` while one is open rejects. If Android reclaims Parseh's page while the view is open, the answer is dropped, and the person presses again.
+
+Its limits are held on the host by `SitePolicyTest`. The capture is held by `tests/test_site_capture.py` on stand-in pages in tests/fixtures/site/: they copy the structure of the site's pages and have invented words. No test asks the site.
+
 ## Lane C checks
 
 On 28 November 2026 a local API 36 emulator with Android System WebView 133.0.6943.137 played YouTube’s IFrame API sample on the upstream HTTP loopback player. Hosted phone and tablet runs on the released a0.7.1 opened the same video in the same WebView version and delivered the tap. The playhead remained at zero, and Parseh displayed YouTube’s embedding-refusal message. On a local tablet the released player advanced on both the IFrame API sample and Blender Studio’s *Spring*. The first *Spring* trial stayed paused at zero with no error message. Both an individual repeat and a two-video repeat played. The diagnostic reports each video separately. [Playback traces and reproduction](../diagnostics/webview/README.md)
