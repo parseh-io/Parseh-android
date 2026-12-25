@@ -21,7 +21,11 @@ host_only=false
 all_cells=false
 with_pages=false
 cause=
-if [[ "${1:-}" == --retry ]]; then
+# --resume runs the device tier of a check that refused it because the computer was busy (see below): the build is
+# kept, and it is not the one retry.
+resume=false
+if [[ "${1:-}" == --resume ]]; then resume=true; retry=true; shift; fi
+if [[ $resume == false && "${1:-}" == --retry ]]; then
   retry=true; shift
   if [[ "${1:-}" == --cause && -n "${2:-}" && -n "${2// /}" ]]; then cause=$2; shift 2; else
     echo '--retry needs --cause "what made the cell red", which the record keeps beside the red.' >&2
@@ -46,7 +50,7 @@ if [[ ${1:-} == --provisional && $# == 5 ]]; then
   shift 4
 fi
 if [[ $# != 1 ]]; then
-  echo 'Usage: tools/release-check.sh [--retry --cause TEXT | --host-only] [--all-cells] [--with-pages] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
+  echo 'Usage: tools/release-check.sh [--resume | --retry --cause TEXT | --host-only] [--all-cells] [--with-pages] [--provisional ZIP SHA256 CHECKOUT] android-aX.Y.Z-BUILD' >&2
   exit 2
 fi
 tag=$1
@@ -110,6 +114,7 @@ record="$out/record.txt"
 records() { python3 -B "$root/tools/release_record.py" "$@"; }
 mode=full
 if [[ $retry == true ]]; then mode=retry; fi
+if [[ $resume == true ]]; then mode=resume; fi
 if [[ $host_only == true ]]; then mode=host-only; fi
 records begin "$out" --mode "$mode" --commit "$commit" ${cause:+--cause "$cause"}
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$record"; }
@@ -212,6 +217,19 @@ if ! "$venv/bin/python" -c 'import websockets, cryptography, numpy, PIL, fitz' 2
   "$venv/bin/python" -c 'import websockets, cryptography, numpy, PIL, fitz'
 fi
 
+# A busy computer starves the emulator: its own system apps stop answering (ANR) and every unit times out, which says
+# nothing about the build (25 December 2026, load 22-27 on 24 cores). Above the limit the device tier is refused in
+# plain words, never a red and never a pass; --resume runs it later and is not the one retry.
+load=$(cut -d' ' -f2 /proc/loadavg)   # the 5-minute average
+max_load=${PARSEH_CHECK_MAX_LOAD:-$(( $(nproc) / 2 ))}
+if awk -v l="$load" -v m="$max_load" 'BEGIN { exit !(l > m) }'; then
+  records busy "$out" --load "$load" --limit "$max_load" --variant "$variant" --payload "$sha" --tag "$tag" \
+    --commit "$commit" --unsigned "$unsigned_sha" --debug "$(sha256sum "$app" | cut -d' ' -f1)"
+  note "NOT RUN: the device tier of $tag: the computer was busy (5-minute load $load, limit $max_load). The build and the host checks are kept; run tools/release-check.sh --resume $tag when the computer is quiet."
+  exit 3
+fi
+note "Load before the device tier: $load (limit $max_load)"
+
 # 4. What runs on the device, and why (tools/release_scope.py writes scope.json; the first attempt plans its units).
 build=$("$tools/aapt" dump badging "$unsigned" | sed -n "s/^package: name='io.parseh.app' versionCode='\([0-9]*\)'.*/\1/p")
 prev_tag=$(git tag -l 'android-*' | python3 -B -c "
@@ -295,7 +313,8 @@ stop_emulator() {   # the one emulator this check started, by its own serial and
 }
 expected() { jq -r --arg k "$1" '.[$k] // 1' tests/android/expected-passes.json; }
 run_unit() {   # run_unit UNIT: its own log, its own entry in the record, held to its PASS floor
-  local unit=$1 cell suite name log status=0 began=$SECONDS
+  local unit=$1 cell suite name log status=0 began=$SECONDS device_log="$out/cells/$current.logcat"
+  local from; from=$(( $(wc -l < "$device_log" 2>/dev/null || echo 0) + 1 ))
   name=${unit//\//__}
   log="$out/cells/$name.log"
   # An earlier attempt's log stays beside the new one.
@@ -324,10 +343,15 @@ run_unit() {   # run_unit UNIT: its own log, its own entry in the record, held t
       ;;
   esac
   local floor; floor=$(expected "${suite:-$unit}")
-  if (( status == 0 )); then records cell "$out" "$unit" pass "$log" --expected "$floor"
-  else records cell "$out" "$unit" fail "$log"; fi
+  # The device log of this unit's time: another app's ANR there marks a red as the environment's.
+  tail -n +"$from" "$device_log" 2>/dev/null > "$out/cells/$name.logcat-window" || true
+  if (( status == 0 )); then records cell "$out" "$unit" pass "$log" --expected "$floor" --device-log "$out/cells/$name.logcat-window"
+  else records cell "$out" "$unit" fail "$log" --device-log "$out/cells/$name.logcat-window"; fi
   local result; result=$(records result "$out" "$unit")
-  note "$([[ $result == pass ]] && echo PASS || echo FAIL): $unit ($((SECONDS - began)) s, $(grep -c '^PASS: ' "$log") PASS lines, floor $floor)"
+  local anrs; anrs=$(python3 -B -c "
+import sys; sys.path.insert(0, 'tools'); from release_record import system_anrs
+print(', '.join(system_anrs(open(sys.argv[1], errors='replace').read().splitlines())))" "$out/cells/$name.logcat-window")
+  note "$([[ $result == pass ]] && echo PASS || echo FAIL): $unit ($((SECONDS - began)) s, $(grep -c '^PASS: ' "$log") PASS lines, floor $floor)${anrs:+; the environment: ANR in $anrs}"
   [[ $result == pass ]]
 }
 note "Running the device units"
@@ -351,7 +375,7 @@ for unit in "${units[@]}"; do
 done
 stop_emulator
 if (( result )); then
-  note "FAIL: release check of $tag (red: $(records pending "$out" | tr '\n' ' '))"
+  note "FAIL: release check of $tag. $(records finish "$out" --variant "$variant" --payload "$sha" --tag "$tag" --commit "$commit" --unsigned "$unsigned_sha" --debug "$(sha256sum "$app" | cut -d' ' -f1)" 2>&1 >/dev/null || true)"
   exit 1
 fi
 write_record

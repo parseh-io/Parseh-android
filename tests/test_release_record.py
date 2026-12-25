@@ -291,3 +291,64 @@ class ThePlanAfterTheBuild(Scratch):
         self.cell("release-smoke", "pass", GREEN_LOG)
         self.assertEqual(rr.latest_result(self.out, "release-smoke"), "pass")
         self.assertIsNone(rr.latest_result(self.out, "phone-upright/suite"))
+
+
+class TheBusyComputer(Scratch):
+    """Above the load limit the device tier is not run: never a red, never a pass, and the one retry is kept."""
+
+    def begin(self):
+        rr.begin(self.out, "full", COMMIT)
+        rr.plan(self.out, {"units": ["release-smoke", "phone-upright/suite"], "cells": {"set": "default"}})
+
+    def test_a_busy_computer_records_not_run_and_cannot_be_signed(self):
+        self.begin()
+        rr.busy(self.out, 25.8, 12, **{k: v for k, v in finish_args(self.out).items() if k != "out"})
+        record = self.record()
+        self.assertEqual(record["result"], "not run")
+        self.assertEqual(record["device_cells"], "not run: the computer was busy (load 25.8, limit 12)")
+        with self.assertRaisesRegex(rr.RecordError, "the computer was busy"):
+            rr.verify(self.out / "record.json", COMMIT, SHA, accept_host_only=True)
+
+    def test_a_resume_after_a_busy_stop_is_not_the_retry(self):
+        self.begin()
+        rr.busy(self.out, 25.8, 12, **{k: v for k, v in finish_args(self.out).items() if k != "out"})
+        rr.begin(self.out, "resume", COMMIT)
+        self.assertEqual(rr.pending(self.out), ["release-smoke", "phone-upright/suite"])
+        self.cell("release-smoke", "pass", GREEN_LOG)
+        self.cell("phone-upright/suite", "fail", RED_LOG)
+        rr.begin(self.out, "retry", COMMIT, "adb lost the emulator")   # the one retry is still there
+        self.cell("phone-upright/suite", "pass", GREEN_LOG)
+        rr.finish(**finish_args(self.out))
+        self.assertEqual((self.record()["result"], self.record()["retries"]), ("pass", 1))
+
+    def test_a_resume_needs_a_busy_stop(self):
+        self.begin()
+        with self.assertRaisesRegex(rr.RecordError, "busy"):
+            rr.begin(self.out, "resume", COMMIT)
+
+
+class TheEnvironmentsReds(Scratch):
+    DEVICE_LOG = ("12-25 14:16:55.589   770  1950 E ActivityManager: ANR in com.android.systemui\n"
+                  "12-25 14:17:53.594   770  4134 E ActivityManager: ANR in com.google.android.dialer\n"
+                  "12-25 14:18:01.000   770  4134 E ActivityManager: ANR in io.parseh.app (io.parseh.app/.MainActivity)\n")
+
+    def test_system_apps_not_responding_are_read_from_the_device_log(self):
+        self.assertEqual(rr.system_anrs(self.DEVICE_LOG.splitlines()), ["com.android.systemui", "com.google.android.dialer"])
+
+    def test_a_red_beside_a_system_apps_anr_is_the_environments(self):
+        rr.begin(self.out, "full", COMMIT)
+        rr.plan(self.out, {"units": ["phone-upright/suite"], "cells": {"set": "default"}})
+        device = self.out / "cells" / "window.logcat"
+        device.write_text(self.DEVICE_LOG)
+        rr.cell(self.out, "phone-upright/suite", "fail", self.log("phone-upright/suite", RED_LOG), device_log=device)
+        entry = rr.attempts(self.out)[-1]["cells"]["phone-upright/suite"]
+        self.assertEqual(entry["environment"], ["com.android.systemui", "com.google.android.dialer"])
+        with self.assertRaisesRegex(rr.RecordError, r"the environment's: phone-upright/suite \(ANR in com.android.systemui"):
+            rr.finish(**finish_args(self.out))
+
+    def test_a_window_line_names_no_package(self):
+        line = "I WindowManager: ANR in Window{80ac9d3 u0 com.google.android.documentsui/...PickActivity}. Reason:..."
+        self.assertEqual(rr.system_anrs([line]), [])
+
+    def test_the_apps_own_anr_is_not_the_environments(self):
+        self.assertEqual(rr.system_anrs(["E ActivityManager: ANR in io.parseh.app:engine"]), [])

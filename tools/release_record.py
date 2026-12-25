@@ -31,7 +31,9 @@ import sys
 from xml.etree import ElementTree
 
 CELLS = ("phone-upright", "phone-sideways", "tablet-upright", "tablet-sideways")
-MODES = ("full", "retry", "host-only")
+MODES = ("full", "retry", "host-only", "resume")
+APP = "io.parseh.app"
+ANR = re.compile(r"\bANR in ([a-z][a-z0-9_]*(?:\.[A-Za-z0-9_]+)+(?::[A-Za-z0-9_.]+)?)")
 UNIT = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)?$")
 RED = re.compile(r"^(FAIL: .*|[A-Za-z_.]*(Error|Exception|ExceptionGroup)\b.*|.*Timed out waiting for .*)$")
 
@@ -85,6 +87,13 @@ def plan(out, scope):
     path.write_text(json.dumps(attempt, indent=2, ensure_ascii=False) + "\n")
 
 
+def latest_entry(out, name):
+    for attempt in reversed(attempts(out)):
+        if name in attempt["cells"]:
+            return attempt["cells"][name]
+    return None
+
+
 def latest_result(out, name):
     for attempt in reversed(attempts(out)):
         if name in attempt["cells"]:
@@ -103,6 +112,10 @@ def begin(out, mode, commit, cause=None, plan=None, scope=None):
             raise RecordError("Nothing to retry: no full attempt of " + commit + " is recorded here.")
         if any(a["mode"] == "retry" for a in before):
             raise RecordError("This check has had its one retry. Find the cause, mend it and run the check again.")
+    elif mode == "resume":
+        # The device tier was refused because the computer was busy: it runs now, and that is not the one retry.
+        if not before or not before[-1].get("busy"):
+            raise RecordError("Nothing to resume: the last attempt was not stopped because the computer was busy.")
     elif before:
         raise RecordError("A full or host-only check starts from an empty folder.")
     n = len(before) + 1
@@ -122,7 +135,31 @@ def begin(out, mode, commit, cause=None, plan=None, scope=None):
     return n
 
 
-def cell(out, name, result, log, expected=None):
+def system_anrs(lines):
+    """The other apps Android said were not responding (ANR), from a device log: the emulator starved, not the app."""
+    found = {m.group(1) for line in lines for m in [ANR.search(line)] if m}
+    return sorted(p for p in found if p.split(":")[0] != APP)
+
+
+def busy(out, load, limit, **finished):
+    """The device tier was not run: the computer was busy. Never a red, never a pass, and not signable."""
+    history = attempts(out)
+    if not history:
+        raise RecordError("No attempt was begun.")
+    path = Path(out) / "attempts" / str(history[-1]["n"]) / "attempt.json"
+    attempt = json.loads(path.read_text())
+    attempt["busy"] = {"load": load, "limit": limit, "at": now()}
+    path.write_text(json.dumps(attempt, indent=2, ensure_ascii=False) + "\n")
+    record = {"variant": finished["variant"], "payload_sha256": finished["payload"], "tag": finished["tag"],
+              "commit": finished["commit"], "unsigned_sha256": finished["unsigned"], "debug_sha256": finished["debug"],
+              "finished": now(), "result": "not run",
+              "device_cells": f"not run: the computer was busy (load {load:g}, limit {limit:g})",
+              "attempts": attempts(out)}
+    (Path(out) / "record.json").write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    return record
+
+
+def cell(out, name, result, log, expected=None, device_log=None):
     if not UNIT.match(name) or result not in ("pass", "fail"):
         raise RecordError(f"Unknown cell result {name} {result}")
     current = attempts(out)
@@ -132,6 +169,10 @@ def cell(out, name, result, log, expected=None):
     entry = {"result": result, "finished": now(),
              "passes": sum(line.startswith("PASS: ") for line in lines),
              "unchecked": [line[len("UNCHECKED: "):].strip() for line in lines if line.startswith("UNCHECKED: ")]}
+    if device_log and Path(device_log).is_file():
+        others = system_anrs(Path(device_log).read_text(errors="replace").splitlines())
+        if others:
+            entry["environment"] = others
     if result == "pass" and expected and entry["passes"] < expected:
         entry["result"] = result = "fail"
         entry["red"] = [f"{entry['passes']} PASS line(s) of the {expected} expected: the unit stopped early or "
@@ -156,7 +197,15 @@ def finish(out, variant, payload, tag, commit, unsigned, debug):
     else:
         red = pending(out)
         if red:
-            raise RecordError("Not every cell passed: " + ", ".join(red))
+            entries = {name: latest_entry(out, name) or {} for name in red}
+            theirs = [f"{n} (ANR in {', '.join(e['environment'])})" for n, e in entries.items() if e.get("environment")]
+            ours = [n for n, e in entries.items() if not e.get("environment")]
+            said = []
+            if theirs:
+                said.append("red, the environment's: " + "; ".join(theirs))
+            if ours:
+                said.append("red, the app's or the check's: " + ", ".join(ours))
+            raise RecordError("Not every cell passed. " + ". ".join(said))
         record.update(device_cells="passed", result="pass")
         scope = history[0].get("scope")
         if history[0].get("plan"):
@@ -204,6 +253,9 @@ def verify(path, commit, sha, accept_host_only=False):
         # Builds 5-10 wrote no device_cells: their record.json was written only once all four cells had passed, and
         # --host-only (build 11) did not exist yet. Their attempts were not kept.
         said = "the four device cells passed (a record from before a0.8.7: its attempts and retries were not kept)"
+    elif result == "not run":
+        raise RecordError(f"This record says {cells}: nothing ran on a device. Resume it when the computer is quiet "
+                          "(tools/release-check.sh --resume <tag>).")
     elif result == "host-only" and cells == "not run":
         if not accept_host_only:
             raise RecordError("This record is host-only: NO device ran. Sign it only with --accept-host-only.")
@@ -263,6 +315,13 @@ def main(argv=None):
     p.add_argument("result")
     p.add_argument("log", type=Path)
     p.add_argument("--expected", type=int)
+    p.add_argument("--device-log", type=Path, help="the device log of the unit's time, for other apps' ANRs")
+    p = sub.add_parser("busy")
+    p.add_argument("out", type=Path)
+    p.add_argument("--load", type=float, required=True)
+    p.add_argument("--limit", type=float, required=True)
+    for field in ("variant", "payload", "tag", "commit", "unsigned", "debug"):
+        p.add_argument("--" + field, required=True)
     p = sub.add_parser("finish")
     p.add_argument("out", type=Path)
     for field in ("variant", "payload", "tag", "commit", "unsigned", "debug"):
@@ -286,7 +345,10 @@ def main(argv=None):
         elif args.command == "pending":
             print("\n".join(pending(args.out)))
         elif args.command == "cell":
-            cell(args.out, args.name, args.result, args.log, args.expected)
+            cell(args.out, args.name, args.result, args.log, args.expected, args.device_log)
+        elif args.command == "busy":
+            busy(args.out, args.load, args.limit, variant=args.variant, payload=args.payload, tag=args.tag,
+                 commit=args.commit, unsigned=args.unsigned, debug=args.debug)
         elif args.command == "finish":
             finish(args.out, args.variant, args.payload, args.tag, args.commit, args.unsigned, args.debug)
         elif args.command == "verify":
