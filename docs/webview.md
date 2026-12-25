@@ -62,7 +62,10 @@ Some dictionaries have a site that a program cannot read: Dehkhoda answers a pro
   - `{state: "entry", source, word, url, content: {summary, blocks: [{key, dictionary, headword, pron, source, pos, body}]}}`, where each field is the element's text and `body` is the long text, else the short one, unsplit (the door's reader splits the senses at `||`);
   - or `{state: "absent", source, word, url, content: null}`.
   
-  At most 100 blocks and 200,000 characters. Anything else answers `{state: "unreadable"}`.
+  The size limit is the same as the link extension's:
+  - whole blocks only, in order, at most 100, while the answer stays under 200,000 characters; nothing is cut inside a block;
+  - when blocks were left out, the answer carries `truncated: {kept, of}`, where `of` is the number of entries the page had;
+  - only a first block too long by itself answers `{state: "unreadable", content: null}`, as does a capture the app cannot read.
 - **Nothing of the site is kept.** The view runs in the app's `:site` process. That process has a WebView data folder of its own (`WebView.setDataDirectorySuffix`), so the site never shares cookies or storage with Parseh's pages. Its cookies, storage and HTTP authentication are wiped when the view opens and when it ends, and its cache when it ends. The capture goes back only to the Parseh page that asked, as the bridge's reply on the device's own server.
 - One view is open at a time: a second `lookUp` while one is open rejects. If Android reclaims Parseh's page while the view is open, the answer is dropped, and the person presses again.
 
