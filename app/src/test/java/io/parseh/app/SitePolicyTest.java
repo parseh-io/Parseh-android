@@ -95,6 +95,35 @@ public class SitePolicyTest {
         assertFalse("once the list is there, a tap does nothing", p.navigation("https://dehkhoda.ut.ac.ir/en/", true, true));
     }
 
+    // Once a page has shown the list (or "No results found."), the view moves no more, by a tap or by the site.
+    @Test public void afterTheListTheViewMovesNoMore() {
+        SitePolicy p = listShown();
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/__check/challenge", true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/", true, false));
+        assertTrue("the word's own page may still finish loading", p.navigation(KETAB_URL, true, false));
+    }
+
+    // The view gives up after GIVE_UP_MS with neither the list nor "No results found.": it loads nothing more.
+    @Test public void theViewGivesUpAfterNinetySeconds() {
+        assertEquals(90_000, SitePolicy.GIVE_UP_MS);
+        SitePolicy p = ketab();
+        assertFalse(p.overdue(SitePolicy.GIVE_UP_MS - 1));
+        assertTrue(p.overdue(SitePolicy.GIVE_UP_MS));
+        assertTrue(p.givenUp());
+        assertFalse(p.navigation(KETAB_URL, true, false));
+        assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/__check/verify", true, true));
+        assertFalse(p.subresource("https://dehkhoda.ut.ac.ir/assets/site.css"));
+        assertEquals(null, p.capture(JSONObject.quote("{\"state\":\"absent\",\"content\":null}"), KETAB_URL));
+    }
+
+    @Test public void aCaptureInTimeIsNotOverdue() throws Exception {
+        SitePolicy p = ketab();
+        assertEquals("absent", p.capture(JSONObject.quote("{\"state\":\"absent\",\"content\":null}"), KETAB_URL)
+                .getString("state"));
+        assertFalse("taken: nothing to give up", p.overdue(SitePolicy.GIVE_UP_MS * 2));
+        assertFalse(p.givenUp());
+    }
+
     @Test public void theSitesOwnCheckMayRedirectOnItsHost() {
         SitePolicy p = ketab();
         // a check page's own redirect (no tap), on the site's host, and back to the word

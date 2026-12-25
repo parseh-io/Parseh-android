@@ -18,7 +18,9 @@ What it checks, through the Parseh page's ParsehApp.onlineDictionary.lookUp and 
  5. a check that passes by itself (a non-tap redirect on the stand-in) and a check passed by hand (a tapped button);
  6. nothing of the site kept: a cookie the stand-in set is not sent with the next press;
  7. the page cannot reach the device's own addresses: an image and a frame on another loopback port never arrive;
- 8. Back answers closed (✕ calls the same close; it is the owner's cell to press it).
+ 8. Back answers closed (✕ calls the same close; it is the owner's cell to press it);
+ 9. a check that never passes: after 90 seconds the site's page is gone, a plain line stays, and Back answers
+    unreadable; the stand-in is asked nothing after the give-up.
 
     tests/android/site_view_device.py --serial emulator-5560 --app app/build/outputs/apk/debug/app-debug.apk
 """
@@ -41,7 +43,7 @@ PAGES = Path(__file__).resolve().parents[1] / "fixtures/site"
 CANARY = "/__parseh_site_fixture"
 FILE = "site-fixture.json"
 # Invented words. The stand-in answers these alone.
-ENTRY, ABSENT, LATE, AUTO, HAND, OTHER = "نمونک", "ناواژک", "دیرک", "خودک", "دستک", "دیگرک"
+ENTRY, ABSENT, LATE, AUTO, HAND, OTHER, NEVER = "نمونک", "ناواژک", "دیرک", "خودک", "دستک", "دیگرک", "هرگزک"
 
 
 class Stand:
@@ -94,6 +96,8 @@ class Stand:
                                                     '"passed=1; path=/"; location.replace(location.href); }, 1500);'
                                                     '</script></body>')
             return 200, "text/html", check, {}
+        if word == NEVER:
+            return 200, "text/html", self.page("check.html"), {}
         if word == HAND:
             if "passed=1" in handler.headers.get("Cookie", ""):
                 return 200, "text/html", self.page("entry.html"), {}
@@ -332,6 +336,19 @@ def run():
         target.adb("shell", "input", "keyevent", "KEYCODE_BACK")
         assert answer(page, slot)["state"] == "closed"
         print("8. Back: closed", flush=True)
+        # 9. A check that never passes: the view gives up after 90 seconds.
+        slot = press(page, NEVER)
+        view = site_page(target, stack)
+        started = time.monotonic()
+        until("the give-up", lambda: "did not appear" in target.adb("shell", "uiautomator", "dump", "/dev/tty",
+                                                                     check=False), 120)
+        assert time.monotonic() - started >= 85, "gave up early"
+        mark = stand.mark()
+        time.sleep(5)
+        assert stand.since(mark) == [], stand.since(mark)
+        target.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        assert answer(page, slot)["state"] == "unreadable"
+        print("9. gave up after 90 s with a plain line; Back: unreadable", flush=True)
         assert stand.unknown == [], stand.unknown
         print("PASS: the site view on the stand-in", flush=True)
 

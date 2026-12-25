@@ -34,6 +34,9 @@ final class SitePolicy {
     static final int BLOCKS_MAX = 100;
     // The site's own check may redirect a few times before the word's page.
     static final int LOADS_MAX = 8;
+    // With neither the list nor "No results found." after this long, the view gives up: it never sits open on some
+    // other page of the site.
+    static final long GIVE_UP_MS = 90_000;
     static final String APP_HOST = "io.parseh.app";
 
     // What the view's WebView may do, set from here by SiteActivity.
@@ -69,6 +72,7 @@ final class SitePolicy {
     private int loads;
     private volatile boolean taken;   // read by subresource on the WebView's own thread
     private boolean listShown;
+    private volatile boolean givenUp;
 
     SitePolicy(String key, String word) { this(key, word, null); }
 
@@ -113,6 +117,16 @@ final class SitePolicy {
 
     boolean taken() { return taken; }
 
+    boolean givenUp() { return givenUp; }
+
+    /** True, once, when ELAPSED since the view opened is past GIVE_UP_MS with nothing taken: from then on nothing loads. */
+    boolean overdue(long elapsed) {
+        if (taken || elapsed < GIVE_UP_MS) return false;
+        givenUp = true;
+        taken = true;
+        return true;
+    }
+
     /**
      * May the view go to URL? `mainFrame`: the top page, else a frame inside it; `gesture`: the person tapped for it.
      * A frame never moves on a tap. The top page moves on a tap only while no dictionary list has been shown: that is
@@ -123,6 +137,8 @@ final class SitePolicy {
         if (taken) return false;
         if (!mainFrame) return !gesture && subresource(url);
         if (gesture && listShown) return false;
+        // Once the list was shown, only the word's page itself may still load: the site moves the view no more.
+        if (listShown && (onSite(url) == null || !startPath.equals(onSite(url).getPath()))) return false;
         URI u = onSite(url);
         if (u == null) return false;
         String path = u.getPath() == null ? "" : u.getPath();

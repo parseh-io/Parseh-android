@@ -60,6 +60,9 @@ public final class SiteActivity extends Activity {
     private String script;
     private boolean answered;
     private final Runnable look = this::look;
+    private final Runnable giveUp = this::giveUp;
+    private long opened;
+    private LinearLayout column;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -79,6 +82,8 @@ public final class SiteActivity extends Activity {
         wipe(null);
         String name = asked.getStringExtra(EXTRA_NAME);
         setContentView(layout((name == null || name.isEmpty() ? "Dehkhoda" : name) + " · " + word.trim()));
+        opened = android.os.SystemClock.elapsedRealtime();
+        handler.postDelayed(giveUp, SitePolicy.GIVE_UP_MS);
         // A debug build may stand a fixture in for the site (SiteFixture); a release build has none. Asked off the
         // main thread: the debug stand-in must answer its canary first, and anything else loads nothing.
         new Thread(() -> {
@@ -109,7 +114,7 @@ public final class SiteActivity extends Activity {
     }
 
     private ViewGroup layout(String title) {
-        LinearLayout column = new LinearLayout(this);
+        column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setFitsSystemWindows(true);
         LinearLayout bar = new LinearLayout(this);
@@ -187,21 +192,51 @@ public final class SiteActivity extends Activity {
         });
     }
 
+    // Neither the list nor "No results found." in time: the site's page goes, a plain line stays with the ✕.
+    private void giveUp() {
+        if (answered) return;
+        SitePolicy p = policy;
+        long elapsed = android.os.SystemClock.elapsedRealtime() - opened;
+        if (p != null && !p.overdue(elapsed)) {
+            if (!p.taken()) handler.postDelayed(giveUp, Math.max(1000, SitePolicy.GIVE_UP_MS - elapsed));
+            return;
+        }
+        handler.removeCallbacks(look);
+        if (web != null) {
+            web.stopLoading();
+            column.removeView(web);
+            web.destroy();
+            web = null;
+        }
+        TextView line = new TextView(this);
+        line.setText("The dictionary's entry did not appear. Close this with \u2715 and press again.");
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        line.setPadding(dp(24), dp(24), dp(24), dp(24));
+        column.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        gaveUp = true;
+    }
+
+    private boolean gaveUp;
+
     private void answer(JSONObject answer) {
         if (answered) return;
         answered = true;
         handler.removeCallbacks(look);
+        handler.removeCallbacks(giveUp);
         setResult(RESULT_OK, new Intent().putExtra(EXTRA_ANSWER, answer.toString()));
         finish();
     }
 
-    private void close() { answer(SitePolicy.closed(source, word == null ? null : word.trim())); }
+    private void close() {
+        answer(gaveUp ? unreadable() : SitePolicy.closed(source, word == null ? null : word.trim()));
+    }
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { close(); }
 
     @Override protected void onDestroy() {
         handler.removeCallbacks(look);
+        handler.removeCallbacks(giveUp);
         if (web != null) {
             web.stopLoading();
             web.clearHistory();
