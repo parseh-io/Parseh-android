@@ -45,6 +45,17 @@ public final class ParsehApplication extends Application implements Configuratio
         if (Build.VERSION.SDK_INT >= 28 && Application.getProcessName().endsWith(SITE_PROCESS)) {
             android.webkit.WebView.setDataDirectorySuffix("site");
         }
+        if (Build.VERSION.SDK_INT >= 28 && getPackageName().equals(Application.getProcessName())) {
+            // A new generation at every start of the main process, before any activity: a view can only open after
+            // this, and it keeps its store only within one generation (SitePolicy.keepStore), wiping it otherwise in
+            // its own process before it loads anything.
+            try {
+                java.nio.file.Files.write(new File(getFilesDir(), SitePolicy.GENERATION_FILE).toPath(),
+                        java.util.UUID.randomUUID().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            } catch (java.io.IOException e) {
+                new File(getFilesDir(), SitePolicy.GENERATION_FILE).delete();   // no generation: the next view wipes its store
+            }
+        }
         if (Build.VERSION.SDK_INT >= 30 && getPackageName().equals(Application.getProcessName())) {
             forgetRemovalsFromRecents();
         }

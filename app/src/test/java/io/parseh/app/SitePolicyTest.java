@@ -90,7 +90,8 @@ public class SitePolicyTest {
         assertTrue(p.navigation(KETAB_URL, true, true));
         assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/en/dictionary/%D8%B4%DB%8C%D8%B1", true, true));
         assertFalse(p.navigation("https://example.org/", true, true));
-        assertFalse(p.navigation("https://captcha.example.net/frame", false, true));
+        assertTrue("a check's frame moves on a tap (the coordinator's R3)",
+                p.navigation("https://captcha.example.net/frame", false, true));
         assertEquals(null, p.capture(script("{\"state\":\"wait\",\"list\":true}"), KETAB_URL));
         assertFalse("once the list is there, a tap does nothing", p.navigation("https://dehkhoda.ut.ac.ir/en/", true, true));
     }
@@ -110,6 +111,7 @@ public class SitePolicyTest {
         assertFalse(p.overdue(SitePolicy.GIVE_UP_MS - 1));
         assertTrue(p.overdue(SitePolicy.GIVE_UP_MS));
         assertTrue(p.givenUp());
+        assertFalse(p.mainRequest(KETAB_URL));
         assertFalse(p.navigation(KETAB_URL, true, false));
         assertFalse(p.navigation("https://dehkhoda.ut.ac.ir/__check/verify", true, true));
         assertFalse(p.subresource("https://dehkhoda.ut.ac.ir/assets/site.css"));
@@ -172,12 +174,76 @@ public class SitePolicyTest {
 
     // What else the site's page may do in the view
 
-    @Test public void aFrameOfTheChecksMayLoadButNotOnATap() {
+    // R3: a frame moves as any subresource loads, on a tap too: a public http(s) host only.
+    @Test public void aFrameOfTheChecksMayLoadAndMoveOnATap() {
         SitePolicy p = ketab();
         assertTrue(p.navigation("https://captcha.example.net/frame", false, false));
-        assertFalse(p.navigation("https://captcha.example.net/frame", false, true));
-        assertFalse(p.navigation("http://127.0.0.1:7654/", false, false));
-        assertFalse(p.navigation("file:///sdcard/x.html", false, false));
+        assertTrue(p.navigation("https://captcha.example.net/frame/next", false, true));
+        for (boolean tap : new boolean[] {false, true}) {
+            assertFalse(p.navigation("http://127.0.0.1:7654/", false, tap));
+            assertFalse(p.navigation("http://192.168.1.2/", false, tap));
+            assertFalse(p.navigation("https://io.parseh.app/", false, tap));
+            assertFalse(p.navigation("file:///sdcard/x.html", false, tap));
+        }
+    }
+
+    // R4: a request for the top page is the site's own, whatever its method (a POST is never asked of
+    // shouldOverrideUrlLoading): another host or another word is refused where the request is made.
+    @Test public void aRequestForTheTopPageIsTheSitesOwn() {
+        SitePolicy p = ketab();
+        assertTrue(p.mainRequest(KETAB_URL));
+        assertTrue(p.mainRequest("https://dehkhoda.ut.ac.ir/__check/verify"));
+        assertFalse(p.mainRequest("https://captcha.example.net/verify"));
+        assertFalse(p.mainRequest("http://dehkhoda.ut.ac.ir/en/dictionary/%DA%A9%D8%AA%D8%A7%D8%A8"));
+        assertFalse(p.mainRequest("https://dehkhoda.ut.ac.ir/en/dictionary/%D8%B4%DB%8C%D8%B1"));
+        assertFalse(p.mainRequest("https://127.0.0.1/"));
+        assertTrue(p.overdue(SitePolicy.CAP_MS));
+        assertFalse("given up: nothing", p.mainRequest(KETAB_URL));
+    }
+
+    // Once the list is shown, the top page's request is the word's own page only, as for navigation(): a request
+    // shouldOverrideUrlLoading is not asked about (a POST) is held the same.
+    @Test public void afterTheListTheTopPagesRequestIsTheWordsOnly() {
+        SitePolicy p = listShown();
+        assertTrue(p.mainRequest(KETAB_URL));
+        assertFalse(p.mainRequest("https://dehkhoda.ut.ac.ir/file.bin"));
+        assertFalse(p.mainRequest("https://dehkhoda.ut.ac.ir/__check/verify"));
+    }
+
+    // R1: 90 s from the last touch (the open counts as the first), never past 5 minutes from the open.
+    @Test public void aTouchMovesTheDeadlineNeverPastTheCap() {
+        assertEquals(90_000, SitePolicy.GIVE_UP_MS);
+        assertEquals(300_000, SitePolicy.CAP_MS);
+        SitePolicy p = ketab();
+        p.touched(60_000);
+        assertFalse(p.overdue(100_000));
+        assertEquals(50_000, p.remaining(100_000));
+        assertFalse(p.overdue(149_999));
+        assertTrue(p.overdue(150_000));
+        SitePolicy q = ketab();
+        for (long t = 60_000; t < SitePolicy.CAP_MS; t += 60_000) q.touched(t);
+        assertEquals(1, q.remaining(SitePolicy.CAP_MS - 1));
+        assertFalse(q.overdue(SitePolicy.CAP_MS - 1));
+        assertTrue("the cap, however recent the touch", q.overdue(SitePolicy.CAP_MS));
+    }
+
+    // R2: the view's own store takes third-party cookies (a check's widget, on a host of its own, may need them).
+    @Test public void theViewTakesThirdPartyCookies() {
+        assertTrue(SitePolicy.THIRD_PARTY_COOKIES);
+    }
+
+    // R5: the view's cookies and storage are kept from one view to the next while the app runs; wiped when the app's
+    // main process started again since, or when the last view closed more than 24 hours ago.
+    @Test public void theStoreIsKeptWhileTheAppRunsAndADay() {
+        long day = 24L * 60 * 60 * 1000, closed = 1_000_000_000_000L;
+        assertEquals(day, SitePolicy.KEEP_MS);
+        assertTrue(SitePolicy.keepStore("g1", "g1", closed, closed + 1));
+        assertTrue(SitePolicy.keepStore("g1", "g1", closed, closed + day));
+        assertFalse("a day and a moment", SitePolicy.keepStore("g1", "g1", closed, closed + day + 1));
+        assertFalse("the app started again", SitePolicy.keepStore("g1", "g2", closed, closed + 1));
+        assertFalse("no view before", SitePolicy.keepStore(null, "g1", 0, closed));
+        assertFalse("no generation", SitePolicy.keepStore("g1", null, closed, closed + 1));
+        assertFalse("a clock set back", SitePolicy.keepStore("g1", "g1", closed, closed - 1));
     }
 
     @Test public void noDownloadNoWindowNoPermissionNoFile() {
@@ -347,6 +413,31 @@ public class SitePolicyTest {
             } catch (IllegalArgumentException expected) { /* refused */ }
         }
         assertEquals(KETAB_URL, new SitePolicy("dehkhoda", KETAB, null).start);
+    }
+
+    // The owner's real press (2026-12-26) met a check whose widget comes from a host of its own: the stand-in has a
+    // second origin for it, a frame's host and never the top page's.
+    @Test public void theStandInsWidgetLoadsInAFrameAndNeverAsTheTopPage() {
+        SitePolicy p = new SitePolicy("dehkhoda", KETAB, "http://127.0.0.1:8765", "http://127.0.0.1:8767");
+        assertTrue(p.navigation(p.start, true, false));
+        assertTrue("the check's frame", p.navigation("http://127.0.0.1:8767/frame", false, false));
+        assertTrue("the frame's own requests", p.subresource("http://127.0.0.1:8767/verify"));
+        assertFalse("never the top page", p.navigation("http://127.0.0.1:8767/frame", true, false));
+        assertFalse("never the top page, on a tap either", p.navigation("http://127.0.0.1:8767/frame", true, true));
+        assertFalse("another loopback port still never", p.subresource("http://127.0.0.1:8766/leak"));
+        assertTrue(new SitePolicy("dehkhoda", KETAB, "http://127.0.0.1:8765", null)
+                .navigation(KETAB_URL.replace("https://dehkhoda.ut.ac.ir", "http://127.0.0.1:8765"), true, false));
+        for (String widget : new String[] {"http://127.0.0.1:8765", "https://arcaptcha.example", "http://10.0.2.2:8767",
+                "http://127.0.0.1:80", "http://127.0.0.1:8767/"}) {
+            try {
+                new SitePolicy("dehkhoda", KETAB, "http://127.0.0.1:8765", widget);
+                fail("taken: " + widget);
+            } catch (IllegalArgumentException expected) { /* refused */ }
+        }
+        try {
+            new SitePolicy("dehkhoda", KETAB, null, "http://127.0.0.1:8767");
+            fail("a widget without a stand-in");
+        } catch (IllegalArgumentException expected) { /* refused */ }
     }
 
     // evaluateJavascript hands back the script's string value as a JSON string literal.

@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  * shown to the person. One press, one page, one capture:
  *  - the app makes the address from the word; a page never hands the app an address;
  *  - the top page is the word's page only, or the site's own check on the site's own host on its way there; the view
- *    follows no link the person taps and loads no second word; a frame of the check may load, never on a tap;
+ *    follows no link the person taps once the list is shown and loads no second word; a frame of the check may load
+ *    and move, on a tap too, from any public host;
  *  - nothing the site's page loads reaches the device's own Parseh, the app's host or a private address;
  *  - no download, no window, no permission, no file, no file chooser;
  *  - when the word's page holds an entry block or the site's "No results found.", it is taken once, in the one shape
@@ -37,14 +38,21 @@ final class SitePolicy {
     static final int BLOCKS_MAX = 100;
     // The site's own check may redirect a few times before the word's page.
     static final int LOADS_MAX = 8;
-    // With neither the list nor "No results found." after this long, the view gives up: it never sits open on some
-    // other page of the site.
-    static final long GIVE_UP_MS = 90_000;
+    // With neither the list nor "No results found." this long after the person's last touch (the open counts as the
+    // first), the view gives up; never later than CAP_MS after the open. It never sits open on some other page.
+    static final long GIVE_UP_MS = 90_000, CAP_MS = 300_000;
+    // The view's cookies and storage are kept from one view to the next for this long, while the app's main process
+    // runs (keepStore); the cache, form data and history go at every close.
+    static final long KEEP_MS = 24L * 60 * 60 * 1000;
+    // Written anew by the main process at each of its starts (ParsehApplication), read by the view at its open.
+    static final String GENERATION_FILE = "site-generation";
     static final String APP_HOST = "io.parseh.app";
 
     // What the view's WebView may do, set from here by SiteActivity.
     static final boolean MULTIPLE_WINDOWS = false, OPEN_WINDOWS = false, NEW_WINDOW = false, DOWNLOADS = false,
             FILE_ACCESS = false, CONTENT_ACCESS = false, GEOLOCATION = false, FILE_CHOOSER = false;
+    // A check's widget on a host of its own may need its cookies: the view's own store takes them (Parseh's never).
+    static final boolean THIRD_PARTY_COOKIES = true;
     static final String[] PERMISSIONS_GRANTED = {};
 
     // A block's fields, as the link extension reads them too: each the element's text, unsplit.
@@ -71,16 +79,24 @@ final class SitePolicy {
     final String key, word, start;
     private final Site site;
     private final boolean standIn;
+    private final Site widget;   // the stand-in's second origin, a check widget's own host: frames and requests only
     private final String startPath;   // decoded
     private int loads;
     private volatile boolean taken;   // read by subresource on the WebView's own thread
-    private boolean listShown;
+    private volatile boolean listShown;   // read by mainRequest on the WebView's own thread
     private volatile boolean givenUp;
+    private long touched;   // the last touch, since the open
 
-    SitePolicy(String key, String word) { this(key, word, null); }
+    SitePolicy(String key, String word) { this(key, word, null, null); }
 
-    /** FIXTURE_ORIGIN: null, or the stand-in a debug build's SiteFixture gives in the site's place. */
-    SitePolicy(String key, String word, String fixtureOrigin) {
+    SitePolicy(String key, String word, String fixtureOrigin) { this(key, word, fixtureOrigin, null); }
+
+    /**
+     * FIXTURE_ORIGIN: null, or the stand-in a debug build's SiteFixture gives in the site's place. FIXTURE_WIDGET: null,
+     * or a second stand-in origin for the host a check's widget comes from (on the real site, any public host may load
+     * in a frame); it is never the top page.
+     */
+    SitePolicy(String key, String word, String fixtureOrigin, String fixtureWidget) {
         Site real = site(key);
         if (real == null) throw new IllegalArgumentException("not a dictionary the app shows: " + key);
         if (fixtureOrigin == null) {
@@ -92,6 +108,14 @@ final class SitePolicy {
             if (port < 1024 || port > 65535) throw new IllegalArgumentException("not a stand-in: " + fixtureOrigin);
             site = new Site("http", "127.0.0.1", port, real.path);
             standIn = true;
+        }
+        if (fixtureWidget == null) widget = null;
+        else {
+            Matcher m = FIXTURE.matcher(fixtureWidget);
+            int port = m.matches() ? Integer.parseInt(m.group(1)) : -1;
+            if (!standIn || port < 1024 || port > 65535 || port == site.port)
+                throw new IllegalArgumentException("not a stand-in's widget: " + fixtureWidget);
+            widget = new Site("http", "127.0.0.1", port, "/");
         }
         String w = word == null ? "" : word.trim();
         if (w.isEmpty() || w.length() > WORD_MAX || w.equals(".") || w.equals(".."))
@@ -122,12 +146,26 @@ final class SitePolicy {
 
     boolean givenUp() { return givenUp; }
 
-    /** True, once, when ELAPSED since the view opened is past GIVE_UP_MS with nothing taken: from then on nothing loads. */
+    /** The person touched the view ELAPSED after its open: the deadline moves, never past CAP_MS. */
+    void touched(long elapsed) { touched = Math.max(touched, elapsed); }
+
+    /** How long, at ELAPSED since the open, until the view gives up. */
+    long remaining(long elapsed) { return Math.min(touched + GIVE_UP_MS, CAP_MS) - elapsed; }
+
+    /** True, once, when the deadline has passed at ELAPSED with nothing taken: from then on nothing loads. */
     boolean overdue(long elapsed) {
-        if (taken || elapsed < GIVE_UP_MS) return false;
+        if (taken || remaining(elapsed) > 0) return false;
         givenUp = true;
         taken = true;
         return true;
+    }
+
+    /**
+     * Is the view's kept store the one to use? Only when the app's main process has not started again since the last
+     * view (the generation STORE was written in is APP's now) and that view closed at most KEEP_MS before NOW.
+     */
+    static boolean keepStore(String store, String app, long closedAt, long now) {
+        return store != null && store.equals(app) && now >= closedAt && now - closedAt <= KEEP_MS;
     }
 
     /**
@@ -138,7 +176,7 @@ final class SitePolicy {
      */
     boolean navigation(String url, boolean mainFrame, boolean gesture) {
         if (taken) return false;
-        if (!mainFrame) return !gesture && subresource(url);
+        if (!mainFrame) return subresource(url);   // a frame moves, on a tap too, as any subresource loads
         if (gesture && listShown) return false;
         // Once the list was shown, only the word's page itself may still load: the site moves the view no more.
         if (listShown && (onSite(url) == null || !startPath.equals(onSite(url).getPath()))) return false;
@@ -152,12 +190,27 @@ final class SitePolicy {
         return true;
     }
 
+    /**
+     * May the request for the TOP page, whatever its method, go to URL? shouldOverrideUrlLoading is never asked for a
+     * POST: here a form the check posts still stays on the site's own host and never asks for another word.
+     */
+    boolean mainRequest(String url) {
+        if (taken) return false;
+        URI u = onSite(url);
+        if (u == null) return false;
+        String path = u.getPath() == null ? "" : u.getPath();
+        // Once the list is shown, only the word's own page, as navigation() has it for what it is asked.
+        if (listShown) return path.equals(startPath);
+        return !path.contains("/dictionary/") || path.equals(startPath);
+    }
+
     /** May the site's page load URL (a script, a style, a picture, the check's own requests)? */
     boolean subresource(String url) {
         if (taken) return false;
         URI u = parse(url);
         if (u == null) return false;
-        if (standIn) return onSite(url) != null;   // the stand-in loads only from itself
+        // The stand-in loads only from itself, and from its widget's origin when it has one.
+        if (standIn) return onSite(url) != null || (widget != null && on(widget, url) != null);
         String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("https") && !scheme.equals("http")) return false;
         String host = u.getHost();
@@ -191,7 +244,9 @@ final class SitePolicy {
     }
 
     // The site's scheme and host itself, its port, no user.
-    private URI onSite(String url) {
+    private URI onSite(String url) { return on(site, url); }
+
+    private static URI on(Site site, String url) {
         URI u = parse(url);
         if (u == null || !site.scheme.equalsIgnoreCase(u.getScheme()) || u.getRawUserInfo() != null
                 || u.getPort() != site.port || u.getHost() == null || !u.getHost().equalsIgnoreCase(site.host))

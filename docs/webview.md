@@ -49,12 +49,13 @@ Some dictionaries have a site that a program cannot read: Dehkhoda answers a pro
 
 - **The address is the app's own.** The app builds `https://dehkhoda.ut.ac.ir/en/dictionary/<word>` from the word, and a page never hands the app an address. A word with `/`, `\`, `?`, `#`, `%` or a control character is refused. So is a word longer than 64 characters.
 - **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
-- **The site's check.** A check that passes by itself redirects on the site's own host, and those redirects go through, at most eight loads. If it does not pass by itself, the person passes it by hand. Until a dictionary list is on the page, a tap may move the top page on the site's own host only. It never goes to another dictionary page, another host, or a frame.
+- **The site's check.** A check that passes by itself redirects on the site's own host, and those redirects go through, at most eight loads. If it does not pass by itself, the person passes it by hand. Until a dictionary list is on the page, a tap may move the top page on the site's own host only. The top page never goes to another dictionary page or another host. A check's widget may come in a frame from a host of its own: the frame loads, takes touches and the keyboard, and may move on a tap, under the rule for anything the page loads (below). The view's own cookie store takes third-party cookies, which such a widget may need; Parseh's own WebView never does.
 - **Nothing else is followed.**
   - Once the word's list is shown, a tap does nothing, and the view moves no more: only the word's own page may finish loading.
-  - After 90 seconds with neither the list nor "No results found.", the view gives up. The site's page goes, a plain line stays with ✕, and the press answers `{state: "unreadable"}`.
-  - The top page is never another word or another host.
-  - A frame may load (a check's own), never on a tap.
+    A known property, left as it is: the view looks at the page every 0.7 seconds. In the moment before its first look at a page (at most 0.7 seconds after that page loads), the view has not yet seen the list, so a tap on a link of the site's own host still goes, as for a check passed by hand. It cannot leave the site's host or open another word.
+  - With neither the list nor "No results found." 90 seconds after the person's last touch or key in the view (the open counts as the first touch), the view gives up, and never later than 5 minutes after the open. The site's page goes, a plain line stays with ✕, and the press answers `{state: "unreadable"}`.
+  - The top page is never another word or another host, whatever the request's method: a form the check posts is held to the site's own host as a link is.
+  - A frame may load, and move on a tap, from a public `http(s)` host only.
   - The view loads nothing from the device's own addresses, private networks, address literals of IPv6, other spellings of an address, or the app's host `io.parseh.app`.
   - It opens no window, downloads nothing, grants no permission, shows no file chooser and has no file access. These are constants in SitePolicy that the view sets.
 - **No bridge.** The site's page gets nothing of the app: no `ParsehApp`, no message channel, no injected object. The one script the app runs there is its own capture, `site_capture.js`.
@@ -66,7 +67,7 @@ Some dictionaries have a site that a program cannot read: Dehkhoda answers a pro
   - whole blocks only, in order, at most 100, while the answer stays under 200,000 characters; nothing is cut inside a block;
   - when blocks were left out, the answer carries `truncated: {kept, of}`, where `of` is the number of entries the page had;
   - only a first block too long by itself answers `{state: "unreadable", content: null}`, as does a capture the app cannot read.
-- **Nothing of the site is kept.** The view runs in the app's `:site` process. That process has a WebView data folder of its own (`WebView.setDataDirectorySuffix`), so the site never shares cookies or storage with Parseh's pages. Its cookies, storage and HTTP authentication are wiped when the view opens and when it ends, and its cache when it ends. The capture goes back only to the Parseh page that asked, as the bridge's reply on the device's own server.
+- **The site's cookies, kept apart and for a while.** The view runs in the app's `:site` process. That process has a WebView data folder of its own (`WebView.setDataDirectorySuffix`), so the site never shares cookies or storage with Parseh's pages or the device's Parseh. The view's cookies and storage are kept from one view to the next while the app runs, so a check passed once is not met again at every word. They are wiped when the app is started again (each start of the app's main process writes a new mark, and the next view, finding the mark changed, wipes them in its own process before it loads anything), and when the last view closed more than 24 hours ago. The cache, form data, history and HTTP authentication go at every close. The capture goes back only to the Parseh page that asked, as the bridge's reply on the device's own server.
 - One view is open at a time: a second `lookUp` while one is open rejects. If Android reclaims Parseh's page while the view is open, the answer is dropped, and the person presses again.
 
 **Held on the host.**
@@ -75,11 +76,12 @@ Some dictionaries have a site that a program cannot read: Dehkhoda answers a pro
 - `tests/test_site_capture.py` holds the capture, on stand-in pages in tests/fixtures/site/. They copy the structure of the site's pages and have invented words. No test asks the site.
 
 **On a device.** `tests/android/site_view_device.py` drives the view against a stand-in served from the host. The stand-in exists only in a debug build (`app/src/debug/.../SiteFixture.java`):
-- The suite writes the stand-in's origin and a canary token into the app.
+- The suite writes the stand-in's origin and a canary token into the app, and the origin standing for a check widget's own host (a second loopback port), which loads in frames only, never as the top page.
 - The view loads nothing unless the stand-in answers its canary with that token.
 - The suite refuses an APK that is not debuggable, and checks that the canary comes before every word page.
 - The release and provisional builds' `SiteFixture` return null. The release check's host part runs `tools/release_fixture_check.py` on the unsigned APK, and sees the same check find the debug APK's stand-in.
-- The release check runs the suite as `site-view` in its default set and in every cell (`acceptance.py --only site-view`), held to its ten PASS lines. The suite opens and removes its own two reverse port forwards, 18765 and 18766.
+- The release check runs the suite as `site-view` in its default set and in every cell (`acceptance.py --only site-view`), held to its thirteen PASS lines. The suite opens and removes its own three reverse port forwards, 18765, 18766 and 18767.
+- Its cells: a wrong canary; an entry, with nothing of the app seen by the site's page; absent; taps on a late page; the check passing by itself and by hand; the site's cookie and the check's pass kept at the next press and gone once the app starts again; nothing on another loopback port; Back; the give-up; a check whose button is in a frame from the widget's host, answered by a request and a message to the top page; the same frame moving itself on the tap; and the first frame's check after which the page changes in place. In each, the check is served at the word's own address and the list comes at the same address after the pass, as on the real site.
 
 ## Lane C checks
 

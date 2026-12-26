@@ -66,7 +66,7 @@ class TheViewHasNoBridge(unittest.TestCase):
                      "return SitePolicy.NEW_WINDOW;", "request.deny()", "MIXED_CONTENT_NEVER_ALLOW",
                      "setDownloadListener((url, agent, disposition, mime, length) -> { })",
                      "policy.navigation(request.getUrl().toString(), request.isForMainFrame(),",
-                     "p.subresource(request.getUrl().toString())"):
+                     "request.isForMainFrame() ? p.mainRequest(url) : p.subresource(url)"):
             self.assertIn(line, VIEW)
 
     def test_its_own_process_and_not_exported(self):
@@ -83,7 +83,7 @@ class TheStandInIsDebugOnly(unittest.TestCase):
         for variant in ("release", "provisional"):
             fixture = (APP / variant / "java/io/parseh/app/SiteFixture.java").read_text(encoding="utf-8")
             body = code(fixture)
-            self.assertRegex(body, r"static String origin\(android\.content\.Context context\) throws "
+            self.assertRegex(body, r"static String\[\] origins\(android\.content\.Context context\) throws "
                                    r"java\.io\.IOException \{ return null; \}")
             for name in ("http", "127", "File", "URL", "Connection", "CANARY", "json", "JSON", "read"):
                 self.assertNotIn(name, body, variant)
@@ -100,7 +100,10 @@ class TheStandInIsDebugOnly(unittest.TestCase):
         # no file: no stand-in; a file: the canary must answer exactly, else nothing is loaded
         self.assertIn("if (!file.isFile()) return null;", debug)
         self.assertIn("c.getResponseCode() != 200 || !token.equals(", debug)
-        self.assertEqual(debug.count("return origin;"), 1)
+        self.assertEqual(debug.count("return new String[] {origin, widget};"), 1)
+        # the widget's origin is a loopback port as strict as the stand-in's own, or none
+        raw = (APP / "debug/java/io/parseh/app/SiteFixture.java").read_text(encoding="utf-8")
+        self.assertIn('widget != null && !widget.matches("http://127\\\\.0\\\\.0\\\\.1:[0-9]{4,5}")', raw)
         view = code(VIEW)
         self.assertIn("catch (IOException e) {", view)
         self.assertIn("runOnUiThread(() -> answer(unreadable()));", view)
@@ -155,11 +158,11 @@ class TheReleaseCheckRunsIt(unittest.TestCase):
     def test_the_suite_opens_and_removes_its_own_reverse_ports(self):
         text = (ROOT / "tests/android/site_view_device.py").read_text()
         check = text[text.index("def check("):text.index("\ndef run(")]
-        self.assertIn("for forward in (port, leak_port):", check)
+        self.assertIn("for forward in (port, leak_port, widget_port):", check)
         self.assertIn('target.adb("reverse", "--no-rebind", f"tcp:{forward}", f"tcp:{forward}")', check)
         self.assertIn('stack.callback(target.adb, "reverse", "--remove", f"tcp:{forward}", check=False)', check)
 
-    def test_it_is_a_default_suite_held_to_its_ten_passes(self):
+    def test_it_is_a_default_suite_held_to_its_thirteen_passes(self):
         sys.path.insert(0, str(ROOT / "tools"))
         try:
             import release_scope
@@ -167,7 +170,34 @@ class TheReleaseCheckRunsIt(unittest.TestCase):
             sys.path.pop(0)
         self.assertIn("site-view", release_scope.DEFAULT_SUITES)
         import json
-        self.assertEqual(json.loads((ROOT / "tests/android/expected-passes.json").read_text())["site-view"], 10)
+        self.assertEqual(json.loads((ROOT / "tests/android/expected-passes.json").read_text())["site-view"], 13)
+
+
+class TheRulingsOf26December(unittest.TestCase):
+    """The coordinator's R2, R4 and R5 where they live in the source (SitePolicyTest holds R1, R3 and the rules)."""
+
+    def test_third_party_cookies_on_in_the_view_and_never_in_parsehs_webview(self):
+        view = code(VIEW)
+        self.assertIn("CookieManager.getInstance().setAcceptThirdPartyCookies(web, SitePolicy.THIRD_PARTY_COOKIES);", view)
+        for path in (APP / "main/java/io/parseh/app").glob("*.java"):
+            if path.name != "SiteActivity.java":
+                self.assertNotIn("setAcceptThirdPartyCookies", path.read_text(encoding="utf-8"), path.name)
+
+    def test_the_top_pages_request_is_held_whatever_its_method(self):
+        self.assertIn("request.isForMainFrame() ? p.mainRequest(url) : p.subresource(url)", code(VIEW))
+
+    def test_the_store_is_wiped_by_the_view_unless_kept_and_never_at_a_close(self):
+        view = code(VIEW)
+        self.assertIn("boolean keep = last != null && SitePolicy.keepStore(", view)
+        self.assertIn("else wipe(() -> { remember(); go.run(); });", view)
+        self.assertEqual(view.count("wipe("), 2, "the one call, and the method itself")
+        destroy = view[view.index("protected void onDestroy()"):]
+        destroy = destroy[:destroy.index("super.onDestroy();")]
+        for kept in ("clearCache(true)", "clearFormData()", "clearHistory()", "clearHttpAuthUsernamePassword()"):
+            self.assertIn(kept, destroy)
+        application = (APP / "main/java/io/parseh/app/ParsehApplication.java").read_text(encoding="utf-8")
+        self.assertIn("getPackageName().equals(Application.getProcessName())", application)
+        self.assertIn("java.util.UUID.randomUUID()", application)
 
 
 if __name__ == "__main__":

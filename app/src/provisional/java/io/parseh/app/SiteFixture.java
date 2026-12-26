@@ -5,5 +5,5 @@ package io.parseh.app;
 final class SiteFixture {
     private SiteFixture() {}
 
-    static String origin(android.content.Context context) throws java.io.IOException { return null; }
+    static String[] origins(android.content.Context context) throws java.io.IOException { return null; }
 }

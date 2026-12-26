@@ -42,7 +42,9 @@ import java.nio.charset.StandardCharsets;
  * the page that asked, and the view closes. The limits are SitePolicy's.
  *
  * It runs in a process of its own (`:site`) with a WebView data folder of its own (ParsehApplication), so the site's
- * cookies, storage and cache never meet Parseh's pages; all of them are wiped when the view opens and when it ends.
+ * cookies, storage and cache never meet Parseh's pages. The cookies and storage are kept from one view to the next
+ * within one run of the app and a day (SitePolicy.keepStore), so a check passed once is not met at every word; the
+ * cache, form data, history and HTTP authentication go at every close.
  * The view has no bridge: nothing of the site's page can call the app or the device's Parseh.
  */
 public final class SiteActivity extends Activity {
@@ -79,30 +81,41 @@ public final class SiteActivity extends Activity {
             finish();
             return;
         }
-        wipe(null);
         String name = asked.getStringExtra(EXTRA_NAME);
         setContentView(layout((name == null || name.isEmpty() ? "Dehkhoda" : name) + " · " + word.trim()));
         opened = android.os.SystemClock.elapsedRealtime();
         handler.postDelayed(giveUp, SitePolicy.GIVE_UP_MS);
-        // A debug build may stand a fixture in for the site (SiteFixture); a release build has none. Asked off the
-        // main thread: the debug stand-in must answer its canary first, and anything else loads nothing.
-        new Thread(() -> {
-            String standIn;
-            try { standIn = SiteFixture.origin(getApplicationContext()); }
-            catch (IOException e) {
-                runOnUiThread(() -> answer(unreadable()));
-                return;
-            }
-            runOnUiThread(() -> begin(standIn));
-        }, "site-view").start();
+        // The store is kept from the last view only within this run of the app and a day (SitePolicy.keepStore);
+        // otherwise it is wiped here, in the view's own process, before anything loads.
+        app = read(SitePolicy.GENERATION_FILE);
+        long now = System.currentTimeMillis();
+        JSONObject last = null;
+        try { String r = read(STORE); if (r != null) last = new JSONObject(r); } catch (org.json.JSONException ignored) { }
+        boolean keep = last != null && SitePolicy.keepStore(last.optString("generation", null), app,
+                last.optLong("closedAt", -1), now);
+        Runnable go = () -> {
+            // A debug build may stand a fixture in for the site (SiteFixture); a release build has none. Asked off the
+            // main thread: the debug stand-in must answer its canary first, and anything else loads nothing.
+            new Thread(() -> {
+                String[] standIn;
+                try { standIn = SiteFixture.origins(getApplicationContext()); }
+                catch (IOException e) {
+                    runOnUiThread(() -> answer(unreadable()));
+                    return;
+                }
+                runOnUiThread(() -> begin(standIn));
+            }, "site-view").start();
+        };
+        if (keep) { remember(); go.run(); }
+        else wipe(() -> { remember(); go.run(); });
         // Android 16 sends Back to this callback, not to onBackPressed, for an app that targets it.
         if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::close);
     }
 
-    private void begin(String standIn) {
+    private void begin(String[] standIn) {
         if (answered || web == null || isFinishing()) return;
-        policy = new SitePolicy(source, word, standIn);
+        policy = standIn == null ? new SitePolicy(source, word) : new SitePolicy(source, word, standIn[0], standIn[1]);
         if (policy.navigation(policy.start, true, false)) web.loadUrl(policy.start);
         handler.postDelayed(look, LOOK_MS);
     }
@@ -136,13 +149,15 @@ public final class SiteActivity extends Activity {
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);           // the site's check needs it
-        s.setDomStorageEnabled(true);           // wiped with the rest
+        s.setDomStorageEnabled(true);           // the view's own, kept as its cookies are
         s.setAllowFileAccess(SitePolicy.FILE_ACCESS);
         s.setAllowContentAccess(SitePolicy.CONTENT_ACCESS);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSupportMultipleWindows(SitePolicy.MULTIPLE_WINDOWS);
         s.setJavaScriptCanOpenWindowsAutomatically(SitePolicy.OPEN_WINDOWS);
         s.setGeolocationEnabled(SitePolicy.GEOLOCATION);
+        // The view's own store takes a check widget's cookies; Parseh's WebView never sets this (the default: off).
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, SitePolicy.THIRD_PARTY_COOKIES);
         web.setBackgroundColor(Color.WHITE);
         // The view downloads nothing: a download the page asks for is dropped (SitePolicy.DOWNLOADS).
         web.setDownloadListener((url, agent, disposition, mime, length) -> { });
@@ -165,7 +180,9 @@ public final class SiteActivity extends Activity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 SitePolicy p = policy;   // read on the WebView's own thread
-                if (p != null && p.subresource(request.getUrl().toString())) return null;
+                String url = request.getUrl().toString();
+                // The top page's request, a POST included, is held to the site's own host as its navigation is.
+                if (p != null && (request.isForMainFrame() ? p.mainRequest(url) : p.subresource(url))) return null;
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null,
                         new ByteArrayInputStream(new byte[0]));
             }
@@ -198,7 +215,7 @@ public final class SiteActivity extends Activity {
         SitePolicy p = policy;
         long elapsed = android.os.SystemClock.elapsedRealtime() - opened;
         if (p != null && !p.overdue(elapsed)) {
-            if (!p.taken()) handler.postDelayed(giveUp, Math.max(1000, SitePolicy.GIVE_UP_MS - elapsed));
+            if (!p.taken()) handler.postDelayed(giveUp, Math.max(1000, p.remaining(elapsed)));
             return;
         }
         handler.removeCallbacks(look);
@@ -217,6 +234,22 @@ public final class SiteActivity extends Activity {
     }
 
     private boolean gaveUp;
+
+    // A touch or a key inside the view moves the give-up (SitePolicy.touched): a person solving a check is not cut off.
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) touch();
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) touch();
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void touch() {
+        SitePolicy p = policy;
+        if (p != null && !p.taken()) p.touched(android.os.SystemClock.elapsedRealtime() - opened);
+    }
 
     private void answer(JSONObject answer) {
         if (answered) return;
@@ -246,11 +279,36 @@ public final class SiteActivity extends Activity {
             web.destroy();
             web = null;
         }
-        wipe(null);
+        // The cookies and storage stay for the next view (SitePolicy.keepStore); HTTP authentication never does.
+        WebViewDatabase.getInstance(this).clearHttpAuthUsernamePassword();
+        CookieManager.getInstance().flush();
+        remember();
         super.onDestroy();
     }
 
-    // Nothing of the site is kept beyond the view: this process's WebView folder is the view's alone.
+    private static final String STORE = "site-store.json";
+    private String app;   // the main process's generation, read at the open
+
+    /** The store now belongs to this run of the app; the time is the last view's, for the day's limit. */
+    private void remember() {
+        if (app == null) return;
+        try {
+            java.nio.file.Files.write(new java.io.File(getFilesDir(), STORE).toPath(), new JSONObject()
+                    .put("generation", app).put("closedAt", System.currentTimeMillis()).toString()
+                    .getBytes(StandardCharsets.UTF_8));
+        } catch (IOException | org.json.JSONException ignored) { /* no record: the next view wipes */ }
+    }
+
+    private String read(String name) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(new java.io.File(getFilesDir(), name).toPath()),
+                    StandardCharsets.UTF_8).trim();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    // This process's WebView folder is the view's alone: what is wiped here never was Parseh's.
     private void wipe(Runnable then) {
         WebStorage.getInstance().deleteAllData();
         WebViewDatabase.getInstance(this).clearHttpAuthUsernamePassword();
