@@ -31,6 +31,12 @@ class PayloadTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        # tools/release-check.sh sets a kept-archives folder for the whole check: a test's made-up zip is never put
+        # there, nor taken from there in place of the download the test is about.
+        kept = patch.dict(os.environ)
+        kept.start()
+        self.addCleanup(kept.stop)
+        os.environ.pop("PARSEH_PAYLOAD_CACHE", None)
         self.root = Path(folder.name)
         self.output = self.root / "assets" / "parseh.zip"
         self.lock = self.root / "parseh.lock"
