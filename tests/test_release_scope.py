@@ -108,6 +108,25 @@ class TheExpectedPasses(unittest.TestCase):
         for unit in scope.DEFAULT_UNITS:
             self.assertGreaterEqual(expected.get(unit, 0), 1, unit)
 
+    def test_a_cell_with_notifications_refused_has_its_own_floor(self):
+        # Refused, the first job's permission and the tap on its notification are one line, not two.
+        import re
+        import subprocess
+        script = (ROOT / "tools/release-check.sh").read_text()
+        function = re.search(r"^expected\(\) \{.*?\}$", script, re.M | re.S).group(0)
+        def floor(unit):
+            return subprocess.run(["bash", "-c", function + f"\nexpected {unit}"], cwd=ROOT, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        self.assertEqual(floor("phone-sideways/suite"), "28")
+        self.assertEqual(floor("tablet-sideways/suite"), "29")
+        self.assertEqual(floor("upgrade"), "19")
+        self.assertEqual(floor("phone-upright/words-list"), "1")
+
+    def test_the_locked_sync_runs_the_first_sync_under_the_lock(self):
+        # locked_sync.py runs "visible" INSTEAD of "first", and "visible" needs the notifications one cell refuses.
+        line = next(l for l in (ROOT / "tools/release-check.sh").read_text().splitlines() if "locked-sync) args" in l)
+        self.assertIn("--lock-case first directions recovery idle)", line)
+
 
 if __name__ == "__main__":
     unittest.main()

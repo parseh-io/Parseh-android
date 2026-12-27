@@ -124,6 +124,18 @@ class TheBarePage(unittest.TestCase):
         self.assertIsNone(screen.bare(bar, time.monotonic() - BARE_SECONDS - 1))
         self.assertEqual(opened, [1])
 
+    def test_a_lone_line_below_the_bar_is_still_bare(self):
+        # 27 December 2026: "Add a document" was drawn whole, and its tree held the bar and "Step 1 · How" only for 90 s.
+        import time
+        import xml.etree.ElementTree as ET
+        from screen import BARE_SECONDS, Node
+        screen, opened = self.screen()
+        page = self.nodes(("More", "[945,147][1073,273]")) + [Node(ET.Element("node", {
+            "class": "android.widget.TextView", "text": "Step 1 · How", "bounds": "[42,320][234,363]"}))]
+        self.assertIsNotNone(screen.bare(page, None))
+        self.assertIsNone(screen.bare(page, time.monotonic() - BARE_SECONDS - 1))
+        self.assertEqual(opened, [1])
+
     def test_a_page_with_content_below_its_bar_is_not_bare(self):
         screen, opened = self.screen()
         page = self.nodes(("More", "[945,147][1073,273]"), ("Write it yourself", "[42,504][1042,716]"))

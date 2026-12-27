@@ -243,13 +243,17 @@ def run(target, page, stack, apk, tmp, checkout):
     peer = pair_partner(target, page, stack, port, computer)
 
     def sync():
-        before = time.time()
+        # The time of the last good sync is the device's clock, which runs a second or two behind this computer's
+        # (2.4 s on 27 December 2026, a sync of 2.5 s): wait for a newer one, never compare it with the time here.
+        def good():
+            ps = (page.api("/settings/api/devices/overview", {}).get("status") or {}).get("partners", {})
+            return {p: (row.get("state"), row.get("last_ok") or 0) for p, row in ps.items()}
+        before = good()
         page.api("/settings/api/devices/sync-now", {"partner": peer})
 
         def done():
-            ps = list((page.api("/settings/api/devices/overview", {}).get("status") or {}).get("partners", {})
-                      .values())
-            return ps and all(p.get("state") != "running" and (p.get("last_ok") or 0) >= before for p in ps)
+            now = good()
+            return now and all(state != "running" and at > before.get(p, ("", 0))[1] for p, (state, at) in now.items())
         until("a sync to its end", done, 180)
     sync()
     answer = page.api("/words/api/answer", {"code": "it", "gloss": "en", "unit": "banca",

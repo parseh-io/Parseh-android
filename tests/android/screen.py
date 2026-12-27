@@ -67,7 +67,10 @@ class Screen:
         # Bare: nothing labelled below the app bar (its links, title and More end an eighth of the way down).
         top, bottom = views[0].box[1], views[0].box[3]
         below = top + (bottom - top) // 8
-        if any(n.shown and n.box[1] >= below and not n.cls.endswith("WebView") for n in labelled):
+        content = [n for n in labelled if n.shown and n.box[1] >= below and not n.cls.endswith("WebView")]
+        # One lone line of text is no page either: "Add a document" was drawn whole and its tree stopped at its
+        # first line (27 December 2026, build 11).
+        if len(content) > 1 or any(n.clickable or n.cls.endswith("Button") for n in content):
             return None
         since = since or time.monotonic()
         if self.reopen and time.monotonic() - since > BARE_SECONDS:

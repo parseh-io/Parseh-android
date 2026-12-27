@@ -146,6 +146,10 @@ def run(target, page, stack):
     if not had_camera:
         tap(target, "While using the app")
     until("pairing camera activity", lambda: top_activity(target, "CaptureActivity"))
+    # On top is not yet in focus: a Back pressed before its window has the keys goes nowhere (27 December 2026).
+    until("the scanner's window has the keys", lambda: any(
+        "mCurrentFocus=" in line and "CaptureActivity" in line
+        for line in target.adb("shell", "dumpsys", "window", "displays").splitlines()))
     target.adb("shell", "input", "keyevent", "BACK")
     assert answer(page) is None
     print("PASS: QR camera opened and cancellation resolved to null", flush=True)

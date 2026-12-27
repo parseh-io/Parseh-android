@@ -315,7 +315,9 @@ stop_emulator() {   # the one emulator this check started, by its own serial and
     emulator_pid=
   fi
 }
-expected() { jq -r --arg k "$1" '.[$k] // 1' tests/android/expected-passes.json; }
+expected() {   # expected UNIT: the unit's own floor, else its suite's (phone-sideways/suite, then suite)
+  jq -r --arg u "$1" --arg s "${1#*/}" '.[$u] // .[$s] // 1' tests/android/expected-passes.json
+}
 run_unit() {   # run_unit UNIT: its own log, its own entry in the record, held to its PASS floor
   local unit=$1 cell suite name log status=0 began=$SECONDS device_log="$out/cells/$current.logcat"
   local from; from=$(( $(wc -l < "$device_log" 2>/dev/null || echo 0) + 1 ))
@@ -336,7 +338,7 @@ run_unit() {   # run_unit UNIT: its own log, its own entry in the record, held t
       # The phone sideways refuses notifications; the phone upright delivers the hourly worker's timeout.
       [[ $cell == phone-sideways ]] && args+=(--deny-notifications)
       case $suite in
-        locked-sync) args+=(--only locked-sync --lock-case visible first directions recovery idle) ;;
+        locked-sync) args+=(--only locked-sync --lock-case first directions recovery idle) ;;
         locked-sync-hourly) args+=(--only locked-sync --lock-case hourly)
           [[ $cell == phone-upright ]] && args+=(--timeout-worker) ;;
         locked-sync-boot) args+=(--only locked-sync --lock-case boot) ;;
@@ -346,7 +348,7 @@ run_unit() {   # run_unit UNIT: its own log, its own entry in the record, held t
       (cd "$out/source" && "$venv/bin/python" -Bu tests/android/acceptance.py "${args[@]}") > "$log" 2>&1 || status=$?
       ;;
   esac
-  local floor; floor=$(expected "${suite:-$unit}")
+  local floor; floor=$(expected "$unit")
   # The device log of this unit's time: another app's ANR there marks a red as the environment's.
   tail -n +"$from" "$device_log" 2>/dev/null > "$out/cells/$name.logcat-window" || true
   if (( status == 0 )); then records cell "$out" "$unit" pass "$log" --expected "$floor" --device-log "$out/cells/$name.logcat-window"

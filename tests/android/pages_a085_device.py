@@ -141,8 +141,10 @@ def vocab(target, page, where, group, words, ready):
         time.sleep(.6)
     first = page.js(f"""(() => {{ const s = document.querySelector('[data-pg-group="{group}"]');
         const b = s ? [...s.querySelectorAll('button')].filter(b => b.getClientRects().length) : [];
-        b[0]?.setAttribute('data-t-vocab', '1');
-        return b.length ? b[0].textContent.trim().replace(/\\s+/g, ' ').slice(0, 30) : ''; }})()""")
+        const says = e => e.textContent.trim().replace(/\\s+/g, ' ').slice(0, 30);
+        const v = b.find(e => says(e).startsWith('Vocabulary'));   // a0.8.7: a book's Names come before it
+        v?.setAttribute('data-t-vocab', '1');
+        return v ? says(v) : b.map(says).join(' | '); }})()""")
     assert first.startswith("Vocabulary"), (where, first)
     assert page.js("document.querySelectorAll('[data-pg-group=\"interface\"]').length") == 0
     screen_tap(target, page, "[data-t-vocab]")
@@ -160,7 +162,7 @@ def vocab(target, page, where, group, words, ready):
                  last: Math.round(last.bottom), nav: Math.round({NAV})}}; }})()""")
     print(f"{where}: ⚙ → {first!r}: {geo}", flush=True)
     assert geo["sheet"] and geo["last"] <= geo["nav"], geo
-    print(f"PASS: {where}: «Vocabulary» first in the ⚙ panel's first theme; its sheet holds {geo['words']} words, "
+    print(f"PASS: {where}: «Vocabulary» in the ⚙ panel's first theme; its sheet holds {geo['words']} words, "
           f"the last ending at {geo['last']} above the gesture bar from {geo['nav']}", flush=True)
     if not back_closes(target, page, f"the Vocabulary list of {where}", opened, "location.pathname"):
         page.goto(where)
@@ -174,7 +176,7 @@ def vocab(target, page, where, group, words, ready):
         screen_tap(target, page, index)
         time.sleep(.6)
     page.js(f"""(() => {{ const s = document.querySelector('[data-pg-group="{group}"]');
-        [...s.querySelectorAll('button')].filter(b => b.getClientRects().length)[0].setAttribute('data-t-vocab', '1'); return true; }})()""")
+        [...s.querySelectorAll('button')].filter(b => b.getClientRects().length).find(b => b.textContent.trim().startsWith('Vocabulary')).setAttribute('data-t-vocab', '1'); return true; }})()""")
     screen_tap(target, page, "[data-t-vocab]")
     until("the list again", lambda: page.js(f"document.querySelectorAll('.vocab-wrap .vr').length >= {words}"), 15)
     time.sleep(.6)
