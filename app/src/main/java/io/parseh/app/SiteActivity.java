@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -52,6 +53,7 @@ public final class SiteActivity extends Activity {
     static final String EXTRA_WORD = "io.parseh.app.site.word";
     static final String EXTRA_ANSWER = "io.parseh.app.site.answer";
     static final String EXTRA_NAME = "io.parseh.app.site.name";
+    static final String EXTRA_COLOR = "io.parseh.app.site.color";   // the page colour Parseh shows
     // How often the word's page is looked at while the person passes the check or the page draws its list.
     private static final int LOOK_MS = 700;
 
@@ -65,6 +67,8 @@ public final class SiteActivity extends Activity {
     private final Runnable giveUp = this::giveUp;
     private long opened;
     private LinearLayout column;
+    private static final int SEPIA = 0xffece5d4;
+    private int ink = Color.BLACK;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -130,6 +134,15 @@ public final class SiteActivity extends Activity {
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setFitsSystemWindows(true);
+        int color = getIntent().getIntExtra(EXTRA_COLOR, SEPIA);
+        boolean light = Color.luminance(color) >= 0.18;   // MainActivity.paint's line
+        ink = light ? Color.BLACK : Color.WHITE;
+        column.setBackgroundColor(color);
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        View decor = getWindow().getDecorView();
+        int bars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        decor.setSystemUiVisibility(light ? decor.getSystemUiVisibility() | bars : decor.getSystemUiVisibility() & ~bars);
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         int pad = dp(8);
@@ -138,8 +151,13 @@ public final class SiteActivity extends Activity {
         name.setText(title);
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         name.setSingleLine(true);
+        name.setTextColor(ink);
         bar.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button close = new Button(this);
+        Button close = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        close.setTextColor(ink);
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        close.setMinimumWidth(dp(48));
+        close.setMinimumHeight(dp(48));
         close.setText("\u2715");
         close.setContentDescription("Close");
         close.setOnClickListener(v -> close());
@@ -228,6 +246,7 @@ public final class SiteActivity extends Activity {
         TextView line = new TextView(this);
         line.setText("The dictionary's entry did not appear. Close this with \u2715 and press again.");
         line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        line.setTextColor(ink);
         line.setPadding(dp(24), dp(24), dp(24), dp(24));
         column.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         gaveUp = true;

@@ -28,6 +28,20 @@ def code(text):
     return token.sub(lambda m: '""' if m.group(0).startswith('"') else "", text)
 
 
+class TheBarFollowsParsehsColours(unittest.TestCase):
+    """The view opened with white system icons on a cream bar: it took the device's night setting, not Parseh's theme."""
+
+    def test_the_page_colour_goes_to_the_view_and_its_bars(self):
+        main = (APP / "main/java/io/parseh/app/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn('putExtra(SiteActivity.EXTRA_COLOR, getPreferences(MODE_PRIVATE).getInt("pageColor", SEPIA))', main)
+        body = code(VIEW)
+        self.assertIn("getIntExtra(EXTRA_COLOR, SEPIA)", body)
+        self.assertIn("SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR", body)
+        self.assertIn("boolean light = Color.luminance(color) >= 0.18;", body)
+        self.assertIn("boolean light = Color.luminance(rgb) >= 0.18;", main)   # the same line as the pages' own
+        self.assertEqual(body.count("setTextColor(ink)"), 3)   # the name, the close button, the give-up line
+
+
 class TheViewHasNoBridge(unittest.TestCase):
     def test_nothing_of_the_app_is_given_to_the_page(self):
         body = code(VIEW)

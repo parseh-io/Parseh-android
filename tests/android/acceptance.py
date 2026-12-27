@@ -221,6 +221,28 @@ def start_partner(stack, apk, root, prepare=None, launcher="serve.py", env=None)
     return port, api
 
 
+def display_size(target, page):
+    """The device's display size changed with Parseh open: the page fills the window at the new density, each way."""
+    size = [int(n) for n in re.findall(r"(\d+)x(\d+)", target.adb("shell", "wm", "size"))[-1]]
+    before = int(re.findall(r"\d+", target.adb("shell", "wm", "density"))[-1])
+    width = max(size) if page.js("innerWidth > innerHeight") else min(size)
+    origin = page.js("performance.timeOrigin")
+
+    def filled():
+        # the window's own pixels over the page's scale, within a pixel of rounding
+        return abs(page.js("innerWidth * devicePixelRatio") - width) < 4
+    try:
+        for density in (round(before * 1.2), round(before * .85)):
+            target.adb("shell", "wm", "density", str(density))
+            until(f"the density {density}", lambda: abs(page.js("devicePixelRatio") * 160 - density) < 2)
+            until(f"the page fills the window at density {density}", filled, 10)
+    finally:
+        target.adb("shell", "wm", "density", str(before))
+    until("the page fills the window again", filled, 10)
+    assert page.js("performance.timeOrigin") == origin, "the page was loaded again"
+    print("PASS: the page fills the window after the display size changed, without a reload", flush=True)
+
+
 def document(api, title, base="/studio"):
     md = f"---\ntitle: {title}\nlang: en\ntarget: it\n---\n\n# {title}\n\nOne.\n\nTwo.\n\nThree.\n"
     result = api(base + "/api/docs", {"markdown": md})
@@ -563,6 +585,7 @@ def run():
                 one_bar(page)
             print("PASS: keyed server, app-mode pages, bridge and browser-page refusal", flush=True)
             page, doc = edit_and_restore(target, page, stack)
+            display_size(target, page)
             page = reinstall(target, page, stack, args.app, doc)
         failures = []
         if args.only in (None, "shares"):

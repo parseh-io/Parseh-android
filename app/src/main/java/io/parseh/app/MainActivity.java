@@ -70,6 +70,7 @@ public class MainActivity extends ComponentActivity {
     private PermissionRequest micRequest;
     private Insets bars = Insets.NONE;
     private int keyboard;
+    private int densityDpi;
     private Runnable cameraGranted, cameraDenied;
     private final ActivityResultLauncher<String> askMic = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(), ok -> answerMic(ok));
@@ -115,6 +116,7 @@ public class MainActivity extends ComponentActivity {
             getWindow().setStatusBarContrastEnforced(false);
             getWindow().setNavigationBarContrastEnforced(false);
         }
+        densityDpi = getResources().getConfiguration().densityDpi;
         files = new FileDoors(this, state);
         root = new Route(this);
         splash = new LinearLayout(this);
@@ -152,6 +154,29 @@ public class MainActivity extends ComponentActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() { back(); }
         });
+    }
+
+    // The person changes the display size, or the window moves to a screen of another density, with Parseh open. The
+    // WebView keeps its width in the old density's CSS pixels until its size in pixels changes, so the page was cut
+    // off or left part of the screen empty: one pixel off and on again makes it measure.
+    @Override public void onConfigurationChanged(android.content.res.Configuration now) {
+        super.onConfigurationChanged(now);
+        if (now.densityDpi == densityDpi) return;
+        densityDpi = now.densityDpi;
+        WebView current = web;
+        if (current == null) return;
+        current.post(() -> {
+            rightMargin(current, 1);
+            current.postDelayed(() -> rightMargin(current, 0), 50);
+        });
+        deliverInsets();
+    }
+
+    private static void rightMargin(WebView view, int pixels) {
+        if (!(view.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) view.getLayoutParams();
+        lp.rightMargin = pixels;
+        view.setLayoutParams(lp);
     }
 
     @Override protected void onStart() {
@@ -501,7 +526,8 @@ public class MainActivity extends ComponentActivity {
         siteSource = policy.key;
         siteWord = policy.word;
         askSite.launch(new Intent(this, SiteActivity.class)
-                .putExtra(SiteActivity.EXTRA_SOURCE, policy.key).putExtra(SiteActivity.EXTRA_WORD, policy.word));
+                .putExtra(SiteActivity.EXTRA_SOURCE, policy.key).putExtra(SiteActivity.EXTRA_WORD, policy.word)
+                .putExtra(SiteActivity.EXTRA_COLOR, getPreferences(MODE_PRIVATE).getInt("pageColor", SEPIA)));
         return true;
     }
 

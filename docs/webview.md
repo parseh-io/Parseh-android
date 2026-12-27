@@ -8,6 +8,8 @@ AndroidX WebKit installs the bridge before the page scripts, for the current loo
 
 The activity has no title bar and uses transparent system bars. It watches the page's theme changes. The kit's resolved chrome colour (`--bg`) reflects an explicit theme. Pages without that variable can supply a matching `theme-color` meta tag. The activity selects dark or light status and navigation icons from the colour's relative luminance. Day and night Android themes expose the system preference to the page. Android force-dark and WebView algorithmic darkening are disabled.
 
+The activity stays, with its page, when the device turns, the window is resized or the display size changes. A WebView keeps its width in the old density's CSS pixels until its size in pixels changes, so after a density change the activity narrows it by one pixel and widens it again. The page then fills the window without a reload.
+
 System-bar and display-cutout insets are sent to `ParsehPage.setInsets` in CSS pixels. The WebView itself shrinks above the keyboard. Parseh's device kit measures that resized viewport for its keyboard-aware controls.
 
 ## System integrations
@@ -48,7 +50,7 @@ From build 8, the bridge adds `ParsehApp.translator` with `about()`, `load(model
 Some dictionaries have a site that a program cannot read: Dehkhoda answers a program with a browser check. On those sites, Parseh's Dictionary door reads one word at a time from the site's own page, in a view the person sees. From build 12, the bridge adds `ParsehApp.onlineDictionary` on Android 9 and later: `sources()` and `lookUp(source, word)`. The only source is `dehkhoda`. One press opens one page and makes one capture. [Site view](../app/src/main/java/io/parseh/app/SiteActivity.java) · [Its limits](../app/src/main/java/io/parseh/app/SitePolicy.java) · [The capture](../app/src/main/assets/site_capture.js)
 
 - **The address is the app's own.** The app builds `https://dehkhoda.ut.ac.ir/en/dictionary/<word>` from the word, and a page never hands the app an address. A word with `/`, `\`, `?`, `#`, `%` or a control character is refused. So is a word longer than 64 characters.
-- **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
+- **The site's page, as it is.** A full-screen view shows the page under a bar that names the dictionary and the word, with ✕. The bar and the system bars take the colour of the Parseh page behind, and their text is dark on a light colour and light on a dark one. Back and ✕ close the view, and the page then gets `{state: "closed"}`.
 - **The site's check.** A check that passes by itself redirects on the site's own host, and those redirects go through, at most eight loads. If it does not pass by itself, the person passes it by hand. Until a dictionary list is on the page, a tap may move the top page on the site's own host only. The top page never goes to another dictionary page or another host. A check's widget may come in a frame from a host of its own: the frame loads, takes touches and the keyboard, and may move on a tap, under the rule for anything the page loads (below). The view's own cookie store takes third-party cookies, which such a widget may need; Parseh's own WebView never does.
 - **Nothing else is followed.**
   - Once the word's list is shown, a tap does nothing, and the view moves no more: only the word's own page may finish loading.
