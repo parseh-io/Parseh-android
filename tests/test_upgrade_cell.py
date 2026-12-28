@@ -4,7 +4,9 @@ import hashlib
 import json
 import sys
 import tempfile
+import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "android"))
@@ -136,11 +138,71 @@ class TheBarePage(unittest.TestCase):
         self.assertIsNone(screen.bare(page, time.monotonic() - BARE_SECONDS - 1))
         self.assertEqual(opened, [1])
 
+    def test_a_card_under_the_app_bar_is_scrolled_to_and_not_tapped(self):
+        # 28 December 2026, five runs of five: the hub came back scrolled, Studio behind the bar, and the bar was tapped.
+        from screen import Node
+        screen, _ = self.screen()
+        row = {"text": "Studio", "desc": "", "id": "", "cls": "Button", "control": True, "own": True, "enabled": True}
+        pages = [[Node.of_page({**row, "box": [16, 0, 396, 80], "covered": True}, (0, 0), 2.5)],
+                 [Node.of_page({**row, "box": [16, 300, 396, 460], "covered": False}, (0, 0), 2.5)]]
+        swipes, taps = [], []
+        screen.nodes = lambda: pages[1 if swipes else 0]
+        screen.height, screen.swipe, screen.tap_at = (lambda: 2400), swipes.append, lambda x, y: taps.append((x, y))
+        with unittest.mock.patch("time.sleep"):
+            screen.tap("Studio")
+        self.assertEqual((swipes, taps), ([-1], [(515, 950)]))
+
     def test_a_page_with_content_below_its_bar_is_not_bare(self):
         screen, opened = self.screen()
         page = self.nodes(("More", "[945,147][1073,273]"), ("Write it yourself", "[42,504][1042,716]"))
         self.assertIsNone(screen.bare(page, 0.0))
         self.assertEqual(opened, [])
+
+
+class WhatWasKept(unittest.TestCase):
+    """The app's files and the page itself both decide; Android's tree, which leaves parts out, never does."""
+
+    ITEM = "upgrade-shared-0123abcd"
+    HELD = [cell.STORE + "/parseh/config/prefs.json"]
+
+    def judged(self, files, labels, page=True, tree=()):
+        lines, notes = [], []
+        made = cell.Cell("emulator-0", cell.Checks(lines.append))
+        made.adb = lambda *args, **kwargs: "\n".join(files)
+        made.screen.page = types.SimpleNamespace(read=lambda: {} if page else None)
+        made.screen.tree = lambda: [types.SimpleNamespace(label=label) for label in tree]
+        with unittest.mock.patch.object(cell, "say", notes.append), unittest.mock.patch.object(cell, "TREE_SECONDS", -1):
+            made.judge("the item", self.ITEM, labels, "later", "/config/prefs.json")
+        return lines, notes, made
+
+    def test_kept_when_the_files_and_the_page_have_it_though_the_tree_leaves_it_out(self):
+        lines, notes, made = self.judged(self.HELD, [self.ITEM])
+        self.assertEqual([line[:5] for line in lines], ["PASS:", "PASS:"])
+        self.assertEqual(made.left_out, ["the item"])
+        self.assertTrue(any("left out the item" in note for note in notes))
+
+    def test_a_thing_absent_from_the_files_is_red_whatever_the_page_shows(self):
+        self.assertTrue(self.judged([], [self.ITEM], tree=[self.ITEM])[0][0].startswith("FAIL:"))
+
+    def test_a_mention_in_another_store_is_not_keeping_it(self):
+        lines = self.judged([cell.STORE + "/parseh/config/drafts.json"], [self.ITEM])[0]
+        self.assertTrue(lines[0].startswith("FAIL:"))
+
+    def test_the_sync_log_alone_is_not_keeping_it(self):
+        lines = self.judged([cell.STORE + "/parseh/config/sync/log.sqlite-wal"], [self.ITEM])[0]
+        self.assertTrue(lines[0].startswith("FAIL:"))
+
+    def test_a_readable_page_without_it_is_red(self):
+        self.assertTrue(self.judged(self.HELD, ["Review later"])[0][1].startswith("FAIL:"))
+
+    def test_a_page_that_says_it_has_nothing_is_red_even_when_only_the_tree_read_it(self):
+        self.assertTrue(self.judged(self.HELD, ["Nothing flagged yet."], page=False)[0][1].startswith("FAIL:"))
+
+    def test_an_unreadable_page_is_told_as_such_and_not_as_showing_it(self):
+        lines, _, made = self.judged(self.HELD, ["Review later"], page=False)
+        self.assertIn("decided by the app's files alone", lines[1])
+        self.assertFalse(any("the page shows" in line for line in lines))
+        self.assertEqual(made.unread, ["the item"])
 
 
 class TheRecordLines(unittest.TestCase):

@@ -29,6 +29,19 @@ class Node:
         x1, y1, x2, y2 = map(int, BOUNDS.match(element.get("bounds") or "[0,0][0,0]").groups())
         self.box = (x1, y1, x2, y2)
 
+    covered = False      # a page's own node: something else lies over its middle
+
+    @classmethod
+    def of_page(cls, row, origin, scale):
+        """A node from the page itself (webpage.py), at its place on the screen."""
+        node = cls(ET.Element("node", {
+            "text": row["text"], "content-desc": row["desc"], "class": "page." + row["cls"], "resource-id": row["id"],
+            "clickable": str(row["control"]).lower(), "enabled": str(row["enabled"]).lower(),
+            "bounds": "[%d,%d][%d,%d]" % tuple(round(v * scale) + origin[i % 2] for i, v in enumerate(row["box"]))}))
+        node.covered = row["covered"]
+        node.own = row["own"]
+        return node
+
     @property
     def shown(self):
         x1, y1, x2, y2 = self.box
@@ -48,8 +61,11 @@ BARE_SECONDS = 25
 
 
 class Screen:
-    def __init__(self, serial, log=print, reopen=None):
+    def __init__(self, serial, log=print, reopen=None, page=None):
         self.serial = serial
+        # A webpage.WebPage: Parseh's own pages are then read from the page, all else from Android's tree.
+        self.page = page
+        self.origin = None
         self.log = log
         # Called when a page's accessibility tree stays bare: the cell closes and reopens the app, which comes back
         # on the same page, freshly loaded. Each use is a NOTE line.
@@ -60,6 +76,8 @@ class Screen:
         """Reopen the app when the WebView's tree has stayed bare (its root and app bar only) for
         BARE_SECONDS: under load the WebView of builds 10 and 11 sometimes gave a page no other node, though the
         page was drawn (24 December 2026). Returns the new `since`."""
+        if any(n.cls.startswith("page.") for n in nodes):
+            return None                         # read from the page itself: whole by its nature
         labelled = [n for n in nodes if n.label]
         views = [n for n in nodes if n.cls.endswith("WebView")]
         if not views:
@@ -100,6 +118,20 @@ class Screen:
         return done.stdout
 
     def nodes(self):
+        """What is on the screen: the page's own nodes while Parseh's page is in front and can be asked, else
+        Android's accessibility tree."""
+        read = self.page.read() if self.page else None
+        if read is None:
+            return self.tree()
+        if self.origin is None:
+            view = next((n for n in self.tree() if n.cls.endswith("WebView")), None)
+            if view is None:
+                return self.tree()
+            self.origin = view.box[:2]
+        nodes = [Node.of_page(row, self.origin, read["scale"]) for row in read["nodes"]]
+        return sorted(nodes, key=lambda n: not n.own)     # a block read whole comes after the elements of its own text
+
+    def tree(self):
         xml = self.adb("shell", "uiautomator dump /data/local/tmp/screen.xml >/dev/null 2>&1; "
                        "cat /data/local/tmp/screen.xml", check=False)
         start = xml.find("<?xml")
@@ -134,7 +166,7 @@ class Screen:
                         return True
                     # A card's label is its heading and then its lines ("Studio Documents you read and write ..."):
                     # a dump may hold the card without its heading's own text node.
-                    if node.clickable and label.startswith(match + " "):
+                    if node.clickable and label.replace("\n", " ").startswith(match + " "):
                         return True
                 elif match.search(label):
                     return True
@@ -163,6 +195,7 @@ class Screen:
         direction = 1
         swipes = 0
         bare = None
+        still = None
         while True:
             nodes = self.nodes()
             hits = self.find(match, nodes)
@@ -170,9 +203,16 @@ class Screen:
                 bare = self.bare(nodes, bare)
             # A label's text node is often inside the clickable card that holds it: tap the card's centre if the
             # text itself is not clickable, so the tap lands on the control.
-            shown = [n for n in hits if n.shown]
+            # What lies under the app bar is in the window and still cannot be tapped: it is scrolled to like the rest.
+            shown = [n for n in hits if n.shown and not n.covered]
             if shown:
+                if isinstance(match, str):      # "Settings" before "Settings of this page"
+                    shown.sort(key=lambda n: match not in (n.text, n.desc, n.text.split("\n")[0]))
                 pick = next((n for n in shown if n.clickable and n.enabled), shown[0])
+                if pick.cls.startswith("page.") and pick.centre != still:
+                    still = pick.centre         # a sheet or a scroll may still be moving it: tapped once it stands
+                    time.sleep(0.4)
+                    continue
                 self.tap_at(*pick.centre)
                 return pick
             if time.monotonic() > end:
@@ -180,6 +220,8 @@ class Screen:
                 raise AssertionError(f"cannot find {what or match!r} to tap within {timeout} s; the screen showed {labels}")
             if scroll and hits:
                 # It is in the page but off the screen: move the page by half a screen towards it.
+                if hits[0].cls.startswith("page."):     # its box is cut to the window: at the top edge, or at the bottom
+                    direction = 1 if hits[0].centre[1] > self.height() // 2 else -1
                 self.swipe(direction)
                 swipes += 1
                 if swipes == 8:
@@ -187,6 +229,9 @@ class Screen:
                 time.sleep(1)
             else:
                 time.sleep(1.5)
+
+    def height(self):
+        return int(self.adb("shell", "wm", "size").split()[-1].split("x")[1])
 
     def swipe(self, direction):
         size = self.adb("shell", "wm", "size").split()[-1]

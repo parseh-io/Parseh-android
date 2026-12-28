@@ -1,7 +1,7 @@
 {
   "about": "The fewest PASS lines each unit of the release check prints when it ran whole (tools/release-check.sh, tools/release_record.py). A unit that printed fewer is red: it stopped early or skipped what it checks. Counts from build 10's green phone-upright cell (21 December 2026) and the upgrade cell's first green run (24 December 2026); a suite without a count of its own is held to one. A unit named with its cell has a floor of its own there: phone-sideways refuses notifications, and the first job's permission and the tap on its notification are then one line, not two.",
   "release-smoke": 1,
-  "upgrade": 19,
+  "upgrade": 24,
   "locked-sync": 5,
   "locked-sync-boot": 1,
   "suite": 29,

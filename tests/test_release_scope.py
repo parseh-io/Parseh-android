@@ -119,7 +119,7 @@ class TheExpectedPasses(unittest.TestCase):
                                   capture_output=True, text=True).stdout.strip()
         self.assertEqual(floor("phone-sideways/suite"), "28")
         self.assertEqual(floor("tablet-sideways/suite"), "29")
-        self.assertEqual(floor("upgrade"), "19")
+        self.assertEqual(floor("upgrade"), "24")
         self.assertEqual(floor("phone-upright/words-list"), "1")
 
     def test_the_locked_sync_runs_the_first_sync_under_the_lock(self):

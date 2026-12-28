@@ -13,6 +13,16 @@ def top_activity(target, name):
     return any(("topResumedActivity=" in line or "mResumedActivity:" in line) and name in line for line in lines)
 
 
+def press_back(target, activity):
+    """Back, once `activity`'s own window has the keys: on top is not yet in focus, and a Back pressed before that goes
+    nowhere (27 December 2026: 1 ms before the other app's window had registered for it)."""
+    from acceptance import until
+    until(f"{activity}'s window has the keys", lambda: any(
+        "mCurrentFocus=" in line and activity in line
+        for line in target.adb("shell", "dumpsys", "window", "displays").splitlines()))
+    target.adb("shell", "input", "keyevent", "BACK")
+
+
 def granted(target, permission):
     info = target.adb("shell", "dumpsys", "package", "io.parseh.app")
     return bool(re.search(re.escape("android.permission." + permission) + r": granted=true", info))
@@ -108,7 +118,7 @@ def run(target, page, stack):
     until("custom-scheme ACTION_VIEW at Example Reader", lambda: top_activity(target, ".ReturnActivity"))
     tap_info = target.adb("shell", "dumpsys", "activity", "activities")
     assert "exreader://item/" + token in tap_info
-    target.adb("shell", "input", "keyevent", "BACK")
+    press_back(target, ".ReturnActivity")
     until("return from reader", lambda: top_activity(target, ".MainActivity"))
     until("WebView resumed", lambda: page.js("!document.hidden"))
     print("PASS: Review later Open in Example Reader opened the custom-scheme activity", flush=True)
@@ -146,11 +156,7 @@ def run(target, page, stack):
     if not had_camera:
         tap(target, "While using the app")
     until("pairing camera activity", lambda: top_activity(target, "CaptureActivity"))
-    # On top is not yet in focus: a Back pressed before its window has the keys goes nowhere (27 December 2026).
-    until("the scanner's window has the keys", lambda: any(
-        "mCurrentFocus=" in line and "CaptureActivity" in line
-        for line in target.adb("shell", "dumpsys", "window", "displays").splitlines()))
-    target.adb("shell", "input", "keyevent", "BACK")
+    press_back(target, "CaptureActivity")
     assert answer(page) is None
     print("PASS: QR camera opened and cancellation resolved to null", flush=True)
     # The page's file chooser opens only from a visible page: wait until Parseh is back in front of the scanner.

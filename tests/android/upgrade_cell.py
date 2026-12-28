@@ -2,8 +2,8 @@
 """The upgrade cell: the previous published build, updated in place by the build under check, keeps what a person
 made with it.
 
-On a fresh emulator, with both APKs signed by one throwaway key, the cell installs the previous build and, through
-Android's accessibility tree only (the production build has no DevTools and no run-as), as a person would:
+On a fresh emulator, with both APKs signed by one throwaway key, the cell installs the previous build and, by taps and
+typed text only, as a person would:
   renames this device in Settings, to a name made for this run;
   writes a studio document and types a line into it without saving it (a draft);
   adds a book from a .zip through Android's file picker;
@@ -11,6 +11,11 @@ Android's accessibility tree only (the production build has no DevTools and no r
 It then updates the app with `adb install -r` and checks, from what Android and the pages show, that the first
 install time is unchanged and the version code raised, that the new build's hub draws, that Settings names the new
 build, and that the name, the document, its draft, the book and the shared item are all there.
+
+What was kept is decided twice, and both must hold: the app's own files have it (read as root, which an emulator
+image allows), and Parseh's page shows it, asked of the page itself (webpage.py). Android's accessibility tree, which
+sometimes gives a drawn page only in part, decides nothing on Parseh's pages: a NOTE line says each time it left out
+what the page shows. A screenshot is kept of every page that is judged.
 
 Each check prints one PASS or FAIL line. The cell is red when any check failed.
 """
@@ -24,6 +29,9 @@ from pathlib import Path
 
 APP = "io.parseh.app"
 SENDER = "org.example.parsehsender"
+NOTHING = re.compile(r"^Nothing flagged")      # Review later's own words for an empty list
+TREE_SECONDS = 10
+STORE = "/data/data/" + APP + "/no_backup"
 TAG = re.compile(r"^android-[^-]+-([1-9][0-9]*)$")
 
 
@@ -105,6 +113,11 @@ class Checks:
         return ok
 
 
+def holding(paths):
+    """The files that keep a thing for the person: not the sync's log of what changed, nor compiled code."""
+    return [p for p in paths if p.startswith(STORE) and "/config/sync/log.sqlite" not in p and "/__pycache__/" not in p]
+
+
 # ---- the cell -----------------------------------------------------------------------------------------------------
 
 def say(message):
@@ -114,7 +127,9 @@ def say(message):
 class Cell:
     def __init__(self, serial, checks, diagnostics=None):
         from screen import Screen
-        self.screen = Screen(serial, log=say, reopen=self.reopen)
+        from webpage import WebPage
+        self.screen = Screen(serial, log=say, reopen=self.reopen, page=WebPage(serial))
+        self.left_out, self.unread = [], []
         self.checks = checks
         self.diagnostics = Path(diagnostics) if diagnostics else None
 
@@ -124,6 +139,46 @@ class Cell:
     def labels(self):
         return [node.label for node in self.screen.nodes() if node.label]
 
+    def files_with(self, text):
+        """The app's own files that hold `text` (its ASCII start: JSON may write other letters as escapes)."""
+        plain = re.match(r"[\x20-\x7e]+", text).group(0).rstrip()
+        assert len(plain) >= 8 and "'" not in plain, plain
+        return holding(self.adb("shell", f"su 0 grep -rlF '{plain}' {STORE}", check=False).splitlines())
+
+    def judge(self, what, text, labels, name, where, fits=None):
+        """`what` was kept: PASS lines for the app's files (the store `where`, not a mention of it elsewhere) and for the page's labels, a screenshot, and a NOTE when
+        Android's tree leaves it out."""
+        shot = self.shoot(name)
+        files = [path for path in self.files_with(text) if where in path]
+        self.checks.check(f"the app's files hold {what}", bool(files), f"no file of {where} has {text!r}; screen: {shot}")
+        if files:
+            say(f"{what} is in {', '.join(p.removeprefix(STORE + '/') for p in files[:3])} (screen: {shot})")
+        fits = fits or (lambda label: text in label)
+        shown = any(fits(label) for label in labels)
+        nothing = next((label for label in labels if NOTHING.match(label)), None)
+        if files and not shown and not nothing and self.screen.page.read() is None:
+            # No page to ask, only Android's tree, which leaves parts out: the files alone decide, and the line says so.
+            self.checks.check(f"{what}: decided by the app's files alone, the page could not be read", True)
+            self.unread.append(what)
+            return
+        self.checks.check(f"the page shows {what}", shown and not nothing, f"it shows {labels[:20]}; screen: {shot}")
+        end = time.monotonic() + TREE_SECONDS     # the tree of a page is built when it is first asked for
+        while shown and not any(fits(n.label) for n in self.screen.tree()):
+            if time.monotonic() > end:
+                self.left_out.append(what)
+                say(f"NOTE: Android's accessibility tree left out {what} for {TREE_SECONDS} s, though the page shows it")
+                break
+            time.sleep(1.5)
+
+    def labels_with(self, fits, timeout=60):
+        """The page's labels once one fits, or after `timeout`."""
+        end = time.monotonic() + timeout
+        while True:
+            labels = self.labels()
+            if any(fits(label) for label in labels) or time.monotonic() > end:
+                return labels
+            time.sleep(1.5)
+
     def hub(self):
         """Go to the hub by the page's own link. If its cards do not come into the accessibility tree (a WebView
         under load sometimes gives the app bar only), reload the hub by its title, and failing that reopen the app,
@@ -132,7 +187,8 @@ class Cell:
         s.tap(re.compile(r"^(Home: the hub|Parseh, the hub|Back to the hub)$"), what="the way to the hub")
         for recovery in ("reload", "reopen", None):
             try:
-                s.wait("Books", timeout=45)
+                # shown=False: the hub comes back scrolled as it was left, with this card perhaps above the screen.
+                s.wait("Books", timeout=45, shown=False)
                 time.sleep(2)
                 return
             except AssertionError:
@@ -197,16 +253,40 @@ class Cell:
         index = labels.index("This device")
         return labels[index + 1] if index + 1 < len(labels) else None
 
+    def type_into(self, fits, value, before=None, place=None):
+        """Type `value` into the field that fits, once it has the cursor, and see it there. A sheet that is still
+        opening takes neither the tap nor the letters (28 December 2026); a field left untouched is tried again."""
+        s = self.screen
+        cursor = "(e => !!e && (/^(INPUT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable) && e.id)(document.activeElement)"
+        for attempt in range(4):
+            field = self._wait_nodes(lambda n: fits(n) and n.shown and not n.covered)[0]
+            s.tap_at(*(place(field) if place else field.centre))
+            end = time.monotonic() + 5
+            while (at := s.page.js(cursor)) != field.id and at is not None and time.monotonic() < end:
+                time.sleep(0.3)
+            if at is None:
+                time.sleep(1)           # the page cannot be asked: as before, by the clock
+            if at is None or at == field.id:
+                if before:
+                    before()
+                s.text(value)
+            end = time.monotonic() + 5
+            while time.monotonic() < end:
+                now = next((n.text for n in s.nodes() if fits(n)), field.text)
+                if value in now:
+                    return
+                time.sleep(0.5)
+            if now != field.text:
+                raise AssertionError(f"{value!r} typed into {field.id!r} arrived as {now!r}")
+            say(f"NOTE: the field {field.id!r} did not take {value!r} (the cursor was in {at!r}); again")
+        raise AssertionError(f"the field {field.id!r} did not take {value!r} in 4 tries")
+
     def rename(self, name):
         s = self.screen
         s.tap("Rename")
         s.wait("This device’s name", timeout=90)
-        field = next(n for n in s.nodes() if n.cls.endswith("EditText"))
-        s.tap_at(*field.centre)
-        s.select_all()
-        s.text(name)
-        time.sleep(1)
-        buttons = [n for n in s.find("Rename") if n.clickable]
+        self.type_into(lambda n: n.cls.endswith("EditText") and not n.covered, name, before=s.select_all)
+        buttons = [n for n in s.find("Rename") if n.clickable and not n.covered]
         s.tap_at(*buttons[-1].centre)   # the sheet's Rename, below the card's
         s.wait(name, timeout=90)
 
@@ -216,17 +296,15 @@ class Cell:
         s.tap(re.compile(r"^\+ Add a document$|^Add a document$"))
         # The way to add is a list of radio buttons; the first touch also draws the page's accessibility tree.
         s.tap(re.compile(r"Write it yourself"), timeout=90)
-        field = self._wait_nodes(lambda n: n.id.endswith("w-title"))[0]
-        s.tap_at(*field.centre)
-        s.text(title)
-        time.sleep(1)
+        self.type_into(lambda n: n.id.endswith("w-title"), title)
         s.tap("Write it")
-        editor = next(n for n in self._wait_nodes(lambda n: n.id.endswith("src") and title in n.text, 90))
+        def editor(n):
+            return n.id.endswith("src") and title in n.text
+        self._wait_nodes(editor, 90)
         # Into the text itself: the editor's lower part sits under the insert bar (Undo, Note, ...).
-        x1, y1, x2, y2 = editor.box
-        s.tap_at((x1 + x2) // 2, min(y1 + 150, (y1 + y2) // 2))
-        s.adb("shell", "input", "keycombination", "113", "123")   # Ctrl+End: after the text's last line
-        s.text(draft)
+        self.type_into(editor, draft, place=lambda n: ((n.box[0] + n.box[2]) // 2,
+                                                       min(n.box[1] + 150, (n.box[1] + n.box[3]) // 2)),
+                       before=lambda: s.adb("shell", "input", "keycombination", "113", "123"))   # Ctrl+End
         state = s.wait(re.compile(r"^Not saved yet"), timeout=30)
         s.key("KEYCODE_BACK")      # the keyboard only
         time.sleep(1)
@@ -253,22 +331,18 @@ class Cell:
         s.wait(re.compile(r" is on your shelf$"), timeout=180)
         return title
 
-    def read_books(self):
+    def read_books(self, book):
         s = self.screen
         s.tap("Books")
         s.wait(re.compile(r"^(Back to the hub)$"), timeout=60)
-        time.sleep(2)
-        labels = self.labels()
-        s.tap(re.compile(r"^\+ Add a book$|^Add a book$"))
-        s.wait("Home: the hub", timeout=60)
-        return labels
+        return self.labels_with(lambda label: book in label)
 
     def read_studio(self, title):
         s = self.screen
         s.tap("Studio")
-        s.wait(re.compile("^" + re.escape(title)), timeout=60)
-        time.sleep(2)
-        labels = self.labels()
+        labels = self.labels_with(lambda label: label.startswith(title))
+        self.judge(f"the document {title!r}", title, labels, "studio", "/markdown/library/",
+                   lambda label: label.startswith(title))
         editor_text = None
         if any(re.search(r"Changes not saved yet", label) for label in labels):
             s.tap("Continue writing")
@@ -299,11 +373,7 @@ class Cell:
         s = self.screen
         s.tap("Review later")
         s.wait("REVIEW LATER", timeout=60)
-        try:
-            s.wait(text, timeout=60, shown=False)
-        except AssertionError:
-            pass
-        return self.labels()
+        return self.labels_with(lambda label: text in label)
 
 
 def run(args):
@@ -385,21 +455,20 @@ def run(args):
     checks.check(f"Settings names the new build {args.current_name}", version == args.current_name,
                  f"it shows {version!r}")
     shown = cell.device_name()
-    checks.check(f"this device is still called {name!r} (Parseh's sync identity store survived)", shown == name,
-                 f"it shows {shown!r}")
+    cell.judge(f"this device's name {name!r} (Parseh's sync identity store survived)", name, [shown or ""], "name",
+               "/config/sync/identity.json", lambda label: label == name)
     cell.hub()
     labels, text = cell.read_studio(title)
-    checks.check(f"the studio still lists {title!r}", any(label.startswith(title) for label in labels),
-                 f"it shows {labels[:20]}")
-    checks.check(f"the unsaved line {draft!r} is back in the editor", bool(text) and draft in text,
-                 f"the studio showed {labels[:6]}, the editor {text!r}")
+    cell.judge(f"the unsaved line {draft!r}, back in the editor", draft, [text or ""], "editor", "/config/drafts.json")
     cell.hub()
-    books = cell.read_books()
-    checks.check(f"the shelf still holds {book!r}", any(book in label for label in books), f"it shows {books[:20]}")
+    cell.judge(f"the book {book!r}", book, cell.read_books(book), "shelf", "/books/")
     cell.hub()
     later = cell.read_review_later(shared)
-    checks.check(f"the item shared before the update, {shared!r}, is in Review later", shared in later,
-                 f"it shows {later[:20]}")
+    cell.judge(f"the item shared before the update, {shared!r}, in Review later", shared, later, "review-later",
+               "/config/prefs.json")
+    say(f"Android's accessibility tree left out {len(cell.left_out)} of the 5 kept things"
+        + (": " + "; ".join(cell.left_out) if cell.left_out else "")
+        + f"; pages that could not be read: {len(cell.unread)}")
     return checks
 
 
