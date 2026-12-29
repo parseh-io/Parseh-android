@@ -1,6 +1,6 @@
 # Releasing Parseh for Android
 
-An Android tag prepares a candidate. The owner can install the signed candidate on a phone, then publish those same bytes in a separate action. The release key stays on the owner’s machine. Each website download has a SHA-256 sidecar.
+An Android tag prepares a candidate. The owner signs it and publishes those same bytes in a separate action, then updates their own phone from the published release. The release key stays on the owner’s machine. Each website download has a SHA-256 sidecar.
 
 ## Pin the upstream release
 
@@ -88,7 +88,7 @@ tools/acceptance/upgrade-cell.sh emulator-5554 build/release-check/<tag>/app-rel
 - **What it does, as a person would.** It installs the previous build and renames the device in Settings → Your computers to `upgrade-check-<8 hex>`. It writes a studio document and types a line without saving it, adds a book through Android's file picker, and shares a Review later item from the sender while Parseh is stopped. The toast "Saved for Review later" and no `:engine` process show the item waits in the inbox. Then `adb install -r`.
 - **What it checks.** `dumpsys package` must show `firstInstallTime` unchanged, `versionCode` raised and the same signer. The new build's hub must draw within 240 s, and name the new Parseh payload. Settings must name the new build, and the device its run's name. The hub must still count 1 book and 1 document, and the studio must offer the document's unsaved changes back with the line in the editor. The book must be on the shelf, and the shared item in Review later. Each check is a `PASS:` or `FAIL:` line; the cell is red if any is.
 - **How it reads the pages.** By their accessibility tree (`uiautomator`), finding each control by its label. On an emulator image with `ro.debuggable=1` it writes `/data/local/tmp/webview-command-line` (`--force-renderer-accessibility`), and removes it at the end. Even so, under load a drawn page sometimes gave the tree nothing below its app bar. After 25 s of that the cell closes and reopens the app, which comes back on the same page freshly loaded. Each such recovery is a `NOTE:` line, with a screenshot when `UPGRADE_DIAGNOSTICS` names a folder. They are not PASS lines, and they come before the update or after it, never between the pending share and the update.
-- **What it does not prove.** It does not prove that the installation identity (`ParsehApp.deviceId()`) is the same, which no page shows: the device's name stands for Parseh's sync store. It does not prove that the inbox file, the draft and `lib/` are byte for byte what they were, the owner's real signing key, a phone's own installer (the package installer's confirmation, Play Protect), an update over more than one build, or Android versions other than the emulator's. The owner's phone check keeps the update over the build already on the phone.
+- **What it does not prove.** It does not prove that the installation identity (`ParsehApp.deviceId()`) is the same, which no page shows: the device's name stands for Parseh's sync store. It does not prove that the inbox file, the draft and `lib/` are byte for byte what they were, the owner's real signing key, a phone's own installer (the package installer's confirmation, Play Protect), an update over more than one build, or Android versions other than the emulator's. No check covers those: the validation page names them as not run ([the list](phone-check.md#what-nothing-covers)).
 - **Time.** 8.4 min for the passing run on the owner's computer under load (load 19–36, 24 December 2026), with one hub reload and five reopens, plus 1–4 min to boot the emulator. Without the reopens it is about 5 min.
 
 For the updater on the computer side: the two release manifests identify shipped files. Keep user-created files anywhere in the tree, preserve collisions before replacing them, and complete or recover extraction before opening the server. The inbox lives outside the tree.
@@ -109,8 +109,8 @@ For the updater on the computer side: the two release manifests identify shipped
    tools/sign-candidate.sh android-a0.7.2-3 /home/bruno/allCoding/HelperSoftware/AndroidSigningKeys/parseh-signing.p12 parseh
    ```
 
-4. On the phone, sign in to GitHub with the owner account and open the draft for `android-a0.7.2-3` under Releases. Under **Assets**, download **parseh-android.apk**. Open the downloaded file, confirm the update over the build already on the phone, and do the [owner's phone check](#the-owners-phone-check) before publication. Make corrections under a new tag and Android build number if a candidate needs replacing. [Android releases](https://github.com/parseh-io/Parseh-android/releases)
-5. When ready, run **Actions → Publish tested Android APK** from the default branch with the candidate tag. The action checks that the draft comes from the tag's build run, and checks the signed contents, certificate, sidecar and draft assets, then publishes the existing draft as the latest release. It does not rebuild or re-sign. The CLI equivalent is:
+4. Nothing is asked of the owner's phone before publication ([why](#the-owners-phone-check)). The signing script's last line says how to install the draft on a phone: that is possible, not required. Make corrections under a new tag and Android build number if a candidate needs replacing. [Android releases](https://github.com/parseh-io/Parseh-android/releases)
+5. When ready, the owner runs **Actions → Publish tested Android APK** from the default branch with the candidate tag. The action checks that the draft comes from the tag's build run, and checks the signed contents, certificate, sidecar and draft assets, then publishes the existing draft as the latest release. It does not rebuild or re-sign. The CLI equivalent is:
 
    ```sh
    gh workflow run publish.yml --ref main -f tag=android-a0.7.2-3
@@ -120,9 +120,17 @@ For the updater on the computer side: the two release manifests identify shipped
 
 ## The owner's phone check
 
-About 20 minutes on the owner's own phone, after installing the signed draft (step 4 above) and before publishing: **[the phone check, a page to follow step by step](phone-check.md)**. Fifteen steps: the update over the published build, what was there before, a cold start, a word's cloud in a book staying open under a finger, the Dictionary door and the Texts shelf with Android's back, the sheets above the gesture bar and the phone's keyboard, a translation on the phone, a video, a share from another app, the microphone and camera, a sync while locked, Wi-Fi lost and back, a backup, and, from build 12, one word read from Dehkhoda's own site, the first request to that site from the app. The emulators cannot show these: an ARM phone, its real gesture bar, keyboard, camera, microphone, WebView and battery rules, and an update over the build the owner really has.
+**It does not hold a release back.** From build 13 on, the owner publishes, then updates their own phone. Their words, on 29 December 2026:
 
-**Where it is recorded.** In `docs/validation-<version>.md`, a section `## The owner's phone check`, with the result block the page gives: the phone, Android and WebView versions, the build it updated from, and each step `ok` or what was seen instead.
+> I update always after publishing, let's do it this way, I trust your internal checks, in my phone I did the update and everything was fine
+
+Signing and publishing stay the owner's, and the signing script's checks are unchanged.
+
+**What the computer cannot check is named, not asked for.** Also the owner's decision of 29 December 2026: what cannot run on this computer is named as not run in each release's record, and nothing more is asked of the owner for it. [The phone check](phone-check.md) has fifteen steps, and says for each what the emulator covers and what nothing covers. In build 12's check, no device unit covered four of them (a word's cloud in a book, the Dictionary door, the Texts shelf, a translation made on the phone), and the Dehkhoda view was checked on a stand-in, never on the real site.
+
+**What goes in `docs/validation-<version>.md`:**
+- under "Not run", [the list of what nothing covers](phone-check.md#what-nothing-covers), with every suite that did not run in this check and every `unchecked` subject of `record.json`, each with why;
+- under "The owner's phone check", what the owner said about their phone, quoted with the date, or that nothing was said. No step gets an answer the owner did not give.
 
 ## Verification and Google Play
 

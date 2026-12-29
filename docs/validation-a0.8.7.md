@@ -73,9 +73,21 @@ On an emulator, 27 December 2026, on Parseh commits before the release (`3feabe1
 - A sync held open: the pass waited, at launch and in mid-pass.
 - Back closed an open gloss cloud first, in the player and in the reader.
 
+## The owner's phone check
+
+The fifteen steps of the [phone check](phone-check.md) were not answered one by one, so this page gives no answer for any of them. The owner published build 12, then updated their own phone and found everything fine. Their words, on 29 December 2026:
+
+> I update always after publishing, let's do it this way, I trust your internal checks, in my phone I did the update and everything was fine
+
+The phone's model, its Android and WebView versions and the build it was updated from were not noted. "Everything was fine" is a report on the whole app, not a result for a step: the parts below stay listed as not run.
+
 ## Not run
 
-- A real phone, the real Dehkhoda site, signing and publishing are the owner's ([phone check](phone-check.md)).
+- **Of the phone check's steps, what no check covered** (the [table](phone-check.md#what-the-release-check-covers) says what was covered):
+  - the update through a phone's own installer, with the owner's signing key, on an ARM phone; the Words progress over an update; a phone's own speed (steps 1 to 3);
+  - on a device: a word's cloud in a book's reader (4; opened by hand on an emulator before the pin, as said above), a look-up in the Dictionary door (5), the Texts shelf (6), a translation made by the app's own translator (8), a video playing after a touch and from a touched line (9);
+  - a phone's own keyboard and gesture bar (7), a share from the owner's own apps (10), a real microphone and camera, and a recording played back (11), a real phone's battery rules (12), Wi-Fi turned off and on (13);
+  - a word asked of the real Dehkhoda site (15): the site view was checked on a stand-in only.
 - An import running during the readers' pass; a slow device; a book too big for a device to build; a cloud over the full-screen video.
 - What the record lists as unchecked: the player look-up's "sound from KaamelDict" mark, in all four cells (not reached by touches on the device).
 - The shelf in the first seconds after an update, while the books' readers are being built again.

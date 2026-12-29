@@ -1,14 +1,53 @@
 # The owner's phone check
 
-About 20 minutes on your own phone, once per release: after the signed draft is on the phone ([Releasing, Sign and publish, step 4](releasing.md#sign-and-publish-the-apk)) and before you publish it. The release check on the computer has already run the app's code on an emulator. What it cannot show is this: an ARM phone, its real gesture bar, keyboard, camera, microphone, WebView and battery rules, and the update over the build you really have.
+**This check does not hold a release back.** From build 13 on, you publish first and update your own phone afterwards. The owner's words, on 29 December 2026:
+
+> I update always after publishing, let's do it this way, I trust your internal checks, in my phone I did the update and everything was fine
+
+So nothing on this page is asked of you before a release or after it. The steps are here for when you want them, for example when something on the phone looks wrong. What the computer's checks cannot show is named as not run in each release's record ([the list](#what-nothing-covers)).
+
+The release check on the computer runs the app on an emulator. A phone adds what that cannot show: an ARM processor, the real gesture bar, keyboard, camera, microphone, WebView and battery rules, and the update over the build you really have. All the steps together take about 20 minutes.
+
+## What the release check covers
+
+Read from the check's code and from build 12's logs (28 December 2026). A suite's name is in brackets. "Pages" marks the suites that run only when Parseh's pages changed, and "every cell" those that normally run only when the app's own code changed ([what runs](releasing.md#build-and-test-on-your-machine)). When one of them does not run, its part of the step is not run either, and the release's record says so.
+
+| Step | Covered on the emulator | Covered by nothing |
+|---|---|---|
+| 1. The update | The previous build updated in place, and Settings names the new one (upgrade) | A phone's own installer and Play Protect; the owner's signing key; an ARM phone |
+| 2. What you had | A book, a document, its unsaved line, a Review later item and the device's name (upgrade) | The Words progress over an update |
+| 3. A cold start | The hub shows (release-smoke); four cold launches, then a touch (launch-device, pages); the time limits (responsive, every cell) | A phone's own speed |
+| 4. A word's cloud in a book | Nothing in a book. The Words pages' own clouds open by touch (words-after and words-cards, pages) | A cloud in a book's reader on a device. Parseh's own tests open one by touch in a computer's browser |
+| 5. The Dictionary door | Nothing on a device. Where **back** leads is a unit test | The door and a look-up on a device. Parseh's own tests drive them in a computer's browser |
+| 6. The Texts shelf | Nothing on a device. Where **back** leads is a unit test | The shelf and a text on a device. Parseh's own tests open a text in a computer's browser |
+| 7. Sheets and the keyboard | Each sheet's last button above the gesture bar, **back**, and a search with the emulator's keyboard; the Persian text is put in without its keys (words-list and a085-pages, pages) | The phone's own keyboard and gesture bar |
+| 8. A translation on the phone | Nothing on a device. The translator's code is held to its reference on the computer | A translation made on a device |
+| 9. A video | Full screen and **back** (suite) | Playing after a touch, and from a touched line |
+| 10. A share | Shares with Parseh open and stopped (suite, answers) | Your own other apps |
+| 11. Microphone and camera | A recording and a photo, both emulated (suite) | The real ones; the recording played back |
+| 12. A sync while locked | The transfer, and its notification opening **Your computers** (locked-sync) | A phone's own battery rules |
+| 13. Out of reach | A computer that stops answering is said to be so, and a sync works when it answers again (words-after and words-list, pages) | Wi-Fi turned off and on |
+| 14. A backup | Saved outside the app, and restored (suite) | No part of the step |
+| 15. A word in Dehkhoda | The site's page, its check and its answer, on a stand-in (site-view) | The real site: no check ever asks it |
+
+### What nothing covers
+
+The validation page of each release carries this list under "Not run", with whatever else that release did not run. An item leaves the list only when a check covers it.
+
+- The update through a phone's own installer, with the owner's signing key, on an ARM phone (1); the Words progress over an update (2); a phone's own speed (3).
+- On a device: a word's cloud in a book's reader (4), a look-up in the Dictionary door (5), the Texts shelf (6), a translation made by the app's own translator (8), a video playing after a touch and from a touched line (9).
+- A phone's own keyboard and gesture bar (7), a share from the owner's own apps (10), a real microphone and camera, and a recording played back (11), a phone's battery rules (12), Wi-Fi turned off and on (13).
+- A word asked of the real Dehkhoda site (15).
+
+## If you do the steps
 
 **How to do it.** Keep this page open on the computer. Do the steps in order on the phone. Each step says what to do and what you should see. Tick it when you see that. When you see something else, write down what you saw, take a screenshot if you can, and go on with the next step; stop only if the app will not open. At the end, copy the result block into the validation page.
 
 **Before you start** (1 minute). Have at hand:
-- the phone, with the published Parseh on it, the one people have now: do **not** uninstall it;
+- the phone, with the Parseh you use on it: do **not** uninstall it;
 - a book on its shelf, a studio document, and some words in Words (whatever you already use);
 - a paired computer, switched on, on the same Wi-Fi;
-- the draft's `parseh-android.apk`, downloaded on the phone from the draft release.
+- the new `parseh-android.apk`, downloaded on the phone from the [latest release](https://github.com/parseh-io/Parseh-android/releases/latest).
 
 Note **Settings → About** in Parseh now: that is the build you update from.
 
@@ -72,7 +111,7 @@ Note **Settings → About** in Parseh now: that is the build you update from.
 - You should see: the file is where you chose, with today's date.
 
 **15. A word in Dehkhoda, on the site itself** (3 min; from build 12)
-This is the first time Parseh asks Dehkhoda's own site from a phone: nothing before this step has ever asked it. Do it once, with one Persian word you know, such as ساختن.
+No check on the computer ever asks Dehkhoda's own site: only a person's press does. Do it once, with one Persian word you know, such as ساختن.
 - [ ] In the **Dictionary**, look up the Persian word, then press **Look up in Dehkhoda**.
 - You should see: a page of Dehkhoda's own opens inside Parseh, under a bar that says "Dehkhoda · <the word>" with **✕**. When the word's entry is there, the page closes by itself and the entry shows in Parseh, with Dehkhoda named.
 - If the site shows a check ("Checking your browser…", "Please complete the security check", a box to tick or a puzzle): wait 10 seconds. If it stays, do what it asks with your finger, as in a browser. You have 90 seconds from your last touch, and 5 minutes in all.
@@ -85,7 +124,7 @@ This is the first time Parseh asks Dehkhoda's own site from a phone: nothing bef
 
 ## Where it is recorded
 
-In `docs/validation-<version>.md`, a section `## The owner's phone check`. Paste this block and fill it in: `ok`, or what you saw instead; `not done` and why for a step you could not do.
+In `docs/validation-<version>.md`, a section `## The owner's phone check`. It says what the owner said, in their own words with the date, or that nothing was said. A step has an answer only when the owner gave one: "everything was fine" is not fifteen times `ok`. If you did the steps, paste this block and fill it in: `ok`, or what you saw instead; `not done` for a step you did not do.
 
 ```
 Phone: <model>, Android <version>, Android System WebView <version> (Settings → Apps)
@@ -108,4 +147,4 @@ Updated from: <the version Settings → About showed before step 1>
                                        at the second word yes/no; entry shown yes/no; the made-up word: no entry
 ```
 
-The release is not published with a step that is not `ok` unless the validation page says why that is acceptable.
+Something wrong on the phone after publication is mended in a new build, with its own number and its own full check.
