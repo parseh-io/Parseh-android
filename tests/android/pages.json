@@ -1,8 +1,8 @@
 {
-  "about": "The page files of the Parseh payload that each suite of Parseh's pages drives inside the app (tools/release_scope.py). The list is the BROAD one, the owner's choice of 25 December 2026: a family is listed whole, builders included, so a change may run a suite needlessly but never skips one wrongly. A path is the payload manifest's (.parseh-release.json), matched with fnmatch; 'shared' files bring back every suite.",
+  "about": "The page files of the Parseh payload that each suite of Parseh's pages drives inside the app (tools/release_scope.py). The list is the BROAD one, the owner's choice of 25 December 2026: a family is listed whole, builders included, so a change may run a suite needlessly but never skips one wrongly. A path is the payload manifest's (.parseh-release.json), matched with fnmatch; 'shared' files bring back every suite. work-cards (from build 13) is no page: it holds the app's notification cards to what Parseh says of its work at /__work, and runs with the default set when the files that say it changed; in every cell it runs once, among the long suites.",
   "shared": ["lib/appbar.*", "lib/appmode.py", "lib/appframe.*", "lib/appbridge.*", "lib/parseh.js", "lib/mobile*",
              "lib/pagesettings.*", "lib/prefs.*", "lib/sw.*", "lib/languages.*", "lib/langfeatures.*", "lib/gear.*",
-             "lib/settings.*", "lib/settingspage.*", "lib/appsettings.*", "lib/guidelink.*", "lib/timestamp.*"],
+             "lib/settings.*", "lib/settingspage.*", "lib/appsettings.*", "lib/guidelink.*", "lib/timestamp.*", "lib/devkit.*"],
   "suites": {
     "words-device": ["lib/word*", "lib/words*", "lib/voc*", "lib/cardkit*", "lib/sentmodel*", "lib/sync*",
                      "lib/translit.*", "lib/getwords.*"],
@@ -17,6 +17,8 @@
                    "lib/glossregion.*", "lib/chunk*", "lib/speech*", "lib/spoken*"],
     "launch-device": ["lib/launcher.py", "lib/shelf*", "lib/appshelf*", "lib/lastknown*", "lib/sync*", "lib/latex*",
                       "lib/devicespage.*", "lib/offline.*", "lib/books.*", "lib/later*", "lib/appholds.*",
-                      "lib/activity.*", "lib/workstate.*"]
+                      "lib/activity.*", "lib/workstate.*"],
+    "work-cards": ["lib/workstate.*", "lib/activity.*", "lib/tasks*", "lib/jobs*", "lib/jobplace.*", "lib/sync*",
+                   "lib/stopping.*", "lib/bookbuild.*"]
   }
 }

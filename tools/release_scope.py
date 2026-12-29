@@ -7,13 +7,13 @@
 writes OUT/scope.json and prints one line per device unit to run, "<cell>/<suite>" or "release-smoke"/"upgrade".
 
 - **The default set**, on one emulator (phone upright): the release smoke, the upgrade cell from the previous build,
-  and the app's own seams (DEFAULT_SUITES). About 25-35 minutes with the build and the host checks.
+  and the app's own seams (DEFAULT_SUITES).
 - **Every cell** (the four cells as before, phone and tablet, upright and sideways, with the long suites) when the
   app's own code changed since the previous tag (app/src, app/build.gradle.kts beyond the build number,
   tests/sender), when --all-cells asks, or when there is no previous tag to compare with.
 - **Parseh's pages inside the app** (tests/android/pages.json) when the two payload manifests differ in a page file,
   when there is no previous payload to compare with, or when --with-pages asks. Otherwise Parseh's own
-  tests/app_*.mjs hold those pages.
+  tests/app_*.mjs hold those pages. The work cards (work-cards) are among them: Parseh's job files bring them back.
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
@@ -111,7 +111,8 @@ def units(decision):
         return head + [f"phone-upright/{s}" for s in DEFAULT_SUITES + tuple(pages)]
     out = list(head)
     for cell in ("phone-upright", "phone-sideways", "tablet-upright", "tablet-sideways"):
-        suites = DEFAULT_SUITES + LONG_SUITES + tuple(pages)
+        # work-cards is a long suite and one the payload's job files bring back: once a cell
+        suites = DEFAULT_SUITES + LONG_SUITES + tuple(s for s in pages if s not in LONG_SUITES)
         if cell == "phone-sideways":
             suites += ("export-recovery",)   # refused notifications, as the four cells did
         out += [f"{cell}/{s}" for s in suites]

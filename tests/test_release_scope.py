@@ -46,7 +46,7 @@ class TheChangedFiles(unittest.TestCase):
 class ThePagesRule(unittest.TestCase):
     def test_every_suite_that_leaves_the_default_cell_has_its_page_files(self):
         self.assertEqual(set(RULES["suites"]), {"words-device", "words-readings", "words-after", "words-list",
-                                                "words-cards", "a085-pages", "launch-device"})
+                                                "words-cards", "a085-pages", "launch-device", "work-cards"})
         for suite, globs in RULES["suites"].items():
             self.assertTrue(globs, suite)
 
@@ -64,6 +64,16 @@ class ThePagesRule(unittest.TestCase):
         got = scope.page_suites(["lib/appbar.js"], RULES)
         self.assertEqual(sorted(got["suites_run"]), sorted(RULES["suites"]))
 
+    def test_the_device_kit_is_on_every_page_of_the_app(self):
+        # Parseh a0.8.8 changed lib/devkit.js (the notices, the folding bar): no suite's list held it.
+        for path in ("lib/devkit.js", "lib/devkit.css"):
+            self.assertEqual(sorted(scope.page_suites([path], RULES)["suites_run"]), sorted(RULES["suites"]), path)
+
+    def test_the_jobs_bring_back_the_work_cards(self):
+        for path in ("lib/syncjobs.py", "lib/jobplace.py", "lib/jobs.js", "lib/stopping.py", "lib/workstate.py"):
+            self.assertIn("work-cards", scope.page_suites([path], RULES)["suites_run"], path)
+        self.assertNotIn("work-cards", scope.page_suites(["lib/words.js"], RULES)["suites_run"])
+
     def test_no_page_file_changed_runs_none_and_says_why(self):
         got = scope.page_suites(["CHANGELOG.md", "lib/texparse.py"], RULES)
         self.assertEqual(got["suites_run"], [])
@@ -78,6 +88,20 @@ class ThePagesRule(unittest.TestCase):
         got = scope.page_suites([], RULES, forced=True)
         self.assertEqual(sorted(got["suites_run"]), sorted(RULES["suites"]))
         self.assertIn("--with-pages", got["reason"])
+
+
+class TheUnits(unittest.TestCase):
+    def units(self, which, suites):
+        return scope.units({"pages": {"suites_run": suites}, "upgrade": {"from": "android-x-1"}, "cells": {"set": which}})
+
+    def test_the_default_set_runs_the_work_cards_when_the_jobs_changed(self):
+        self.assertIn("phone-upright/work-cards", self.units("default", ["work-cards"]))
+        self.assertNotIn("phone-upright/work-cards", self.units("default", ["words-list"]))
+
+    def test_no_unit_is_planned_twice(self):
+        got = self.units("all-cells", sorted(RULES["suites"]))
+        self.assertEqual(len(got), len(set(got)))
+        self.assertEqual(len(got), 71)         # build 12's: every cell, with every suite of the pages
 
 
 class TheAppCode(unittest.TestCase):
@@ -105,7 +129,7 @@ class TheAppCode(unittest.TestCase):
 class TheExpectedPasses(unittest.TestCase):
     def test_every_default_unit_has_a_floor(self):
         expected = json.loads((ROOT / "tests/android/expected-passes.json").read_text())
-        for unit in scope.DEFAULT_UNITS:
+        for unit in (*scope.DEFAULT_UNITS, *scope.LONG_SUITES, *RULES["suites"], "export-recovery"):
             self.assertGreaterEqual(expected.get(unit, 0), 1, unit)
 
     def test_a_cell_with_notifications_refused_has_its_own_floor(self):
@@ -120,7 +144,8 @@ class TheExpectedPasses(unittest.TestCase):
         self.assertEqual(floor("phone-sideways/suite"), "28")
         self.assertEqual(floor("tablet-sideways/suite"), "29")
         self.assertEqual(floor("upgrade"), "24")
-        self.assertEqual(floor("phone-upright/words-list"), "1")
+        self.assertEqual(floor("phone-upright/words-list"), "16")
+        self.assertEqual(floor("phone-upright/a-suite-with-no-count"), "1")
 
     def test_the_locked_sync_runs_the_first_sync_under_the_lock(self):
         # locked_sync.py runs "visible" INSTEAD of "first", and "visible" needs the notifications one cell refuses.
