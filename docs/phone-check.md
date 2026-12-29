@@ -36,6 +36,7 @@ The validation page of each release carries this list under "Not run", with what
 
 - The update through a phone's own installer, with the owner's signing key, on an ARM phone (1); a practice pack kept over an update (2); a phone's own speed (3).
 - On a device: a look-up in a dictionary of its real size (5), a text glossed on the device (6), a translation asked for in a book's reader (8), a film's sound as heard (9).
+- From build 13, the emulator's keyboard typing into the build under check. words-list and reading-device open the keyboard and put it away, but their letters go straight into the page as a keyboard's commit would, because the emulator's keyboard sometimes gave the first letter twice, with build 12 too. Only the upgrade cell still types through that keyboard (the device's name, a document's title and its unsaved line), and it does so in the previous build, before the update.
 - A phone's own keyboard and gesture bar (7), a share from the owner's own apps (10), a real microphone and camera, and a recording played back (11), a phone's battery rules (12), a real Wi-Fi and a computer leaving it (13).
 - A word asked of the real Dehkhoda site (15).
 
