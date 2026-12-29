@@ -7,10 +7,11 @@ typed text only, as a person would:
   renames this device in Settings, to a name made for this run;
   writes a studio document and types a line into it without saving it (a draft);
   adds a book from a .zip through Android's file picker;
+  adds a word in Words, which then has three answers and a review waiting (written into the app's own file);
   shares a Review later item from another app while Parseh is stopped (it waits in the inbox).
 It then updates the app with `adb install -r` and checks, from what Android and the pages show, that the first
 install time is unchanged and the version code raised, that the new build's hub draws, that Settings names the new
-build, and that the name, the document, its draft, the book and the shared item are all there.
+build, and that the name, the document, its draft, the book, the word with its progress and the shared item are all there.
 
 What was kept is decided twice, and both must hold: the app's own files have it (read as root, which an emulator
 image allows), and Parseh's page shows it, asked of the page itself (webpage.py). Android's accessibility tree, which
@@ -20,6 +21,7 @@ what the page shows. A screenshot is kept of every page that is judged.
 Each check prints one PASS or FAIL line. The cell is red when any check failed.
 """
 import argparse
+import json
 import re
 import secrets
 import subprocess
@@ -351,6 +353,42 @@ class Cell:
             s.key("KEYCODE_BACK")   # in case the keyboard opened
         return labels, editor_text
 
+    def words_file(self, word):
+        """Where the schedule of a word added by hand is, or ''."""
+        found = self.adb("shell", f"su 0 find {STORE} -path '*/words/it-en/schedule/{word}.json'", check=False).split()
+        return found[0] if len(found) == 1 else ""
+
+    def words_progress(self, word):
+        """The word's state and its answers, as the app's file holds them."""
+        path = self.words_file(word)
+        kept = json.loads(self.adb("shell", f"su 0 cat {path}")) if path else {}
+        return kept.get("state"), kept.get("history")
+
+    def study_word(self, word):
+        """A word added in Words by the app itself, then given three answers and a review in its own file: this
+        device has no practice pack to answer from. Returns the progress, or None when the app did not add it."""
+        got = self.screen.page.js("fetch('/words/api/add-confirm', {method: 'POST', headers: {'Content-Type': "
+                                  "'application/json'}, body: JSON.stringify({code: 'it', gloss: 'en', word: '"
+                                  + word + "', meaning: 'a word kept', own: true})}).then(r => r.json())")
+        path = self.words_file(word)
+        if not (got or {}).get("ok") or got.get("state") != "added" or not path:
+            say(f"adding {word!r} answered {got!r}; its file: {path!r}")
+            return None
+        kept = json.loads(self.adb("shell", f"su 0 cat {path}"))
+        at = "2026-01-10T09:00:00+00:00"
+        kept.update(introduced=at, history=[{"at": at, "rating": "good", "result": "right", "before": "review",
+                                             "form": 2, "ref": "", "trans": ""}] * 3)
+        kept["state"] = dict(kept["state"], state="review", due="2026-01-11T09:00:00+00:00", step=0, interval=40,
+                             ease=2.5, reps=6, lapses=0, last_review=at)
+        # written into the file the app made, so its owner and its label stay the app's
+        subprocess.run(["adb", "-s", self.screen.serial, "shell", "-T", f"su 0 sh -c 'cat > {path}'"],
+                       input=json.dumps(kept), text=True, check=True, timeout=60)
+        return self.words_progress(word)
+
+    def read_words(self, word):
+        self.screen.page.js("setTimeout(() => location.assign('/words/it-en/list'), 0); true")
+        return self.labels_with(lambda label: word in label)
+
     def share_pending(self, text):
         """Share a Review later item from the sender app while Parseh is stopped: it waits in the inbox."""
         self.adb("shell", "am", "force-stop", APP)
@@ -420,6 +458,10 @@ def run(args):
     hub_before = cell.labels()
     checks.check("the hub counts 1 book and 1 document before the update",
                  "1 book" in hub_before and "1 document" in hub_before, f"it shows {hub_before[:30]}")
+    word = f"parola{token}"
+    progress = cell.study_word(word)
+    checks.check(f"the word {word!r} added in Words, with 3 answers and a review",
+                 bool(progress) and len(progress[1] or []) == 3 and progress[0].get("reps") == 6, f"it holds {progress}")
     saved, engine = cell.share_pending(shared)
     checks.check(f"{shared!r} shared with Parseh stopped waits in the inbox",
                  saved and not engine, f"toast seen {saved}, engine pid {engine!r}")
@@ -466,7 +508,11 @@ def run(args):
     later = cell.read_review_later(shared)
     cell.judge(f"the item shared before the update, {shared!r}, in Review later", shared, later, "review-later",
                "/config/prefs.json")
-    say(f"Android's accessibility tree left out {len(cell.left_out)} of the 5 kept things"
+    now = cell.words_progress(word)
+    checks.check(f"the progress of {word!r} (its answers and its next review) is what it was",
+                 bool(progress) and now == progress, f"it was {progress}, it is {now}")
+    cell.judge(f"the word {word!r} in Your words", word, cell.read_words(word), "words", "/words/it-en/schedule/")
+    say(f"Android's accessibility tree left out {len(cell.left_out)} of the 6 kept things"
         + (": " + "; ".join(cell.left_out) if cell.left_out else "")
         + f"; pages that could not be read: {len(cell.unread)}")
     return checks

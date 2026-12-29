@@ -10,23 +10,23 @@ The release check on the computer runs the app on an emulator. A phone adds what
 
 ## What the release check covers
 
-Read from the check's code and from build 12's logs (28 December 2026). A suite's name is in brackets. "Pages" marks the suites that run only when Parseh's pages changed, and "every cell" those that normally run only when the app's own code changed ([what runs](releasing.md#build-and-test-on-your-machine)). When one of them does not run, its part of the step is not run either, and the release's record says so.
+Read from the check's code and from build 12's logs (28 December 2026). The suite reading-device and the upgrade cell's word are new in build 13 and count as covered only once a check has run them green; until then, and for build 12, their parts are not run. A suite's name is in brackets. "Pages" marks the suites that run only when Parseh's pages changed, and "every cell" those that normally run only when the app's own code changed ([what runs](releasing.md#build-and-test-on-your-machine)). When one of them does not run, its part of the step is not run either, and the release's record says so.
 
 | Step | Covered on the emulator | Covered by nothing |
 |---|---|---|
 | 1. The update | The previous build updated in place, and Settings names the new one (upgrade) | A phone's own installer and Play Protect; the owner's signing key; an ARM phone |
-| 2. What you had | A book, a document, its unsaved line, a Review later item and the device's name (upgrade) | The Words progress over an update |
+| 2. What you had | A book, a document, its unsaved line, a Review later item, the device's name, and from build 13 a word with its answers and its next review (upgrade) | A practice pack kept over an update |
 | 3. A cold start | The hub shows (release-smoke); four cold launches, then a touch (launch-device, pages); the time limits (responsive, every cell) | A phone's own speed |
-| 4. A word's cloud in a book | Nothing in a book. The Words pages' own clouds open by touch (words-after and words-cards, pages) | A cloud in a book's reader on a device. Parseh's own tests open one by touch in a computer's browser |
-| 5. The Dictionary door | Nothing on a device. Where **back** leads is a unit test | The door and a look-up on a device. Parseh's own tests drive them in a computer's browser |
-| 6. The Texts shelf | Nothing on a device. Where **back** leads is a unit test | The shelf and a text on a device. Parseh's own tests open a text in a computer's browser |
+| 4. A word's cloud in a book | The cloud opens and stays, moves to another word, and closes by a touch beside it and by **back** (reading-device) | No part of the step |
+| 5. The Dictionary door | The door from the hub, a form looked up, its entry with source and licence, and **back** (reading-device), on small made-up dictionaries | A real dictionary's size |
+| 6. The Texts shelf | The shelf from the hub, a text, a chunk's gloss in its sheet, and **back** (reading-device) | A text glossed on the device |
 | 7. Sheets and the keyboard | Each sheet's last button above the gesture bar, **back**, and a search with the emulator's keyboard; the Persian text is put in without its keys (words-list and a085-pages, pages) | The phone's own keyboard and gesture bar |
-| 8. A translation on the phone | Nothing on a device. The translator's code is held to its reference on the computer | A translation made on a device |
-| 9. A video | Full screen and **back** (suite) | Playing after a touch, and from a touched line |
+| 8. A translation on the phone | A sentence translated twice by the app's own translator (reading-device); one by the page's translator in the Words study page (words-device, pages). The translator's code is held to its reference on the computer | A translation asked for in a book's reader; a phone's speed |
+| 9. A video | Full screen and **back** (suite); playing after a touch, and from a touched line (reading-device) | A film's sound as heard |
 | 10. A share | Shares with Parseh open and stopped (suite, answers) | Your own other apps |
 | 11. Microphone and camera | A recording and a photo, both emulated (suite) | The real ones; the recording played back |
 | 12. A sync while locked | The transfer, and its notification opening **Your computers** (locked-sync) | A phone's own battery rules |
-| 13. Out of reach | A computer that stops answering is said to be so, and a sync works when it answers again (words-after and words-list, pages) | Wi-Fi turned off and on |
+| 13. Out of reach | A computer that stops answering is said to be so, and a sync works when it answers again (words-device, words-after and words-list, pages); airplane mode on, said as such, and off again, with the sync going through (reading-device) | A real Wi-Fi, and a computer leaving it |
 | 14. A backup | Saved outside the app, and restored (suite) | No part of the step |
 | 15. A word in Dehkhoda | The site's page, its check and its answer, on a stand-in (site-view) | The real site: no check ever asks it |
 
@@ -34,9 +34,9 @@ Read from the check's code and from build 12's logs (28 December 2026). A suite'
 
 The validation page of each release carries this list under "Not run", with whatever else that release did not run. An item leaves the list only when a check covers it.
 
-- The update through a phone's own installer, with the owner's signing key, on an ARM phone (1); the Words progress over an update (2); a phone's own speed (3).
-- On a device: a word's cloud in a book's reader (4), a look-up in the Dictionary door (5), the Texts shelf (6), a translation made by the app's own translator (8), a video playing after a touch and from a touched line (9).
-- A phone's own keyboard and gesture bar (7), a share from the owner's own apps (10), a real microphone and camera, and a recording played back (11), a phone's battery rules (12), Wi-Fi turned off and on (13).
+- The update through a phone's own installer, with the owner's signing key, on an ARM phone (1); a practice pack kept over an update (2); a phone's own speed (3).
+- On a device: a look-up in a dictionary of its real size (5), a text glossed on the device (6), a translation asked for in a book's reader (8), a film's sound as heard (9).
+- A phone's own keyboard and gesture bar (7), a share from the owner's own apps (10), a real microphone and camera, and a recording played back (11), a phone's battery rules (12), a real Wi-Fi and a computer leaving it (13).
 - A word asked of the real Dehkhoda site (15).
 
 ## If you do the steps

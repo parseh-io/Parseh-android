@@ -1,7 +1,7 @@
 {
-  "about": "The fewest PASS lines each unit of the release check prints when it ran whole (tools/release-check.sh, tools/release_record.py). A unit that printed fewer is red: it stopped early or skipped what it checks. Counts from build 10's green phone-upright cell (21 December 2026) and the upgrade cell's first green run (24 December 2026); the counts of a085-pages, export-recovery and the words suites are from build 12's two whole checks (27 and 28 December 2026), the same in every cell of both. A suite without a count of its own is held to one. A unit named with its cell has a floor of its own there: phone-sideways refuses notifications, and the first job's permission and the tap on its notification are then one line, not two.",
+  "about": "The fewest PASS lines each unit of the release check prints when it ran whole (tools/release-check.sh, tools/release_record.py). A unit that printed fewer is red: it stopped early or skipped what it checks. Counts from build 10's green phone-upright cell (21 December 2026) and the upgrade cell's first green run (24 December 2026); the counts of a085-pages, export-recovery and the words suites are from build 12's two whole checks (27 and 28 December 2026), the same in every cell of both. From build 13 the upgrade cell also keeps a word's progress (4 more), and reading-device is new: both counts are the lines the code prints when it runs whole, not yet a green run's. A suite without a count of its own is held to one. A unit named with its cell has a floor of its own there: phone-sideways refuses notifications, and the first job's permission and the tap on its notification are then one line, not two.",
   "release-smoke": 1,
-  "upgrade": 24,
+  "upgrade": 28,
   "locked-sync": 5,
   "locked-sync-boot": 1,
   "suite": 29,
@@ -15,6 +15,7 @@
   "locked-sync-hourly": 1,
   "export-recovery": 3,
   "site-view": 13,
+  "reading-device": 16,
   "a085-pages": 35,
   "words-after": 5,
   "words-cards": 6,

@@ -31,7 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # locked sync without the hourly worker, the boot case, the whole suite (shell, shares, bridge, imports, one
 # pairing and sync, the platform doors, rotation, split screen and process death), answers, and the sync pages.
 # site-view (a0.8.7): the Dehkhoda view on its debug-only stand-in; about 4 minutes, 90 s of it the give-up cell.
-DEFAULT_SUITES = ("locked-sync", "locked-sync-boot", "suite", "answers", "sync-device", "site-view")
+# reading-device (from build 13): a book's cloud, a video, the Dictionary door, the Texts shelf, the app's translator and
+# the network off and on, in every release whatever changed: docs/phone-check.md leans on it.
+DEFAULT_SUITES = ("locked-sync", "locked-sync-boot", "suite", "answers", "sync-device", "site-view", "reading-device")
 DEFAULT_UNITS = ("release-smoke", "upgrade") + DEFAULT_SUITES
 # What every cell adds, as before a0.8.7 (the four cells' suites of tools/acceptance/run-cell.sh).
 LONG_SUITES = ("locked-sync-hourly", "stays-alive", "responsive", "work-cards")

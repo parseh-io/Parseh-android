@@ -345,7 +345,7 @@ run_unit() {   # run_unit UNIT: its own log, its own entry in the record, held t
         suite) ;;
         *) args+=(--only "$suite") ;;
       esac
-      (cd "$out/source" && "$venv/bin/python" -Bu tests/android/acceptance.py "${args[@]}") > "$log" 2>&1 || status=$?
+      (cd "$out/source" && PARSEH_OPUSMT_DIST="$opusmt_dist" "$venv/bin/python" -Bu tests/android/acceptance.py "${args[@]}") > "$log" 2>&1 || status=$?
       ;;
   esac
   local floor; floor=$(expected "$unit")

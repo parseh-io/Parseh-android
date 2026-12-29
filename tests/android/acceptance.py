@@ -401,15 +401,17 @@ def shares(target, page, stack, token):
     return page
 
 
-def pair_partner(target, page, stack, port, computer):
-    target.adb("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
-    stack.callback(target.adb, "reverse", "--remove", f"tcp:{port}", check=False)
+def pair_partner(target, page, stack, port, computer, host="127.0.0.1"):
+    # 10.0.2.2 is this computer over the emulator's own network: nothing is forwarded, and airplane mode cuts it.
+    if host == "127.0.0.1":
+        target.adb("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}")
+        stack.callback(target.adb, "reverse", "--remove", f"tcp:{port}", check=False)
     offer = computer("/settings/api/devices/pair-start", {})
     qr = urlsplit(offer["qr"])
     assert qr.scheme == "parseh-pair"
     fields = parse_qs(qr.query)
     paired = page.api("/settings/api/devices/pair-enter",
-                      {"address": f"127.0.0.1:{port}", "code": fields["code"][0], "fingerprint": fields["fp"][0]})
+                      {"address": f"{host}:{port}", "code": fields["code"][0], "fingerprint": fields["fp"][0]})
     peer = paired["partner"]["id"]
     assert paired["partner"]["protocol"] >= 2
     assert any(p["device"]["calls_only"] for p in computer("/settings/api/devices/state", {})["partners"])
@@ -458,7 +460,7 @@ def run():
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
     parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive", "answers", "work-cards",
                                         "words-device", "words-readings", "words-after", "words-list", "words-cards", "sync-device",
-                                        "launch-device", "a085-pages", "site-view"])
+                                        "launch-device", "a085-pages", "site-view", "reading-device"])
     parser.add_argument("--away-minutes", type=float, default=10,
                         help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
@@ -524,6 +526,9 @@ def run():
         if args.only == "a085-pages":
             from pages_a085_device import run as pages_a085
             return pages_a085(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
+        if args.only == "reading-device":
+            from reading_device import run as reading_device
+            return reading_device(target, page, stack, args.app, tmp, args.fixture_checkout.resolve())
         if args.only == "site-view":
             from site_view_device import check as site_view
             return site_view(target, page, stack, args.app)

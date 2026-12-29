@@ -101,7 +101,7 @@ class TheUnits(unittest.TestCase):
     def test_no_unit_is_planned_twice(self):
         got = self.units("all-cells", sorted(RULES["suites"]))
         self.assertEqual(len(got), len(set(got)))
-        self.assertEqual(len(got), 71)         # build 12's: every cell, with every suite of the pages
+        self.assertEqual(len(got), 75)         # build 12's 71 and reading-device in each cell
 
 
 class TheAppCode(unittest.TestCase):
@@ -143,7 +143,7 @@ class TheExpectedPasses(unittest.TestCase):
                                   capture_output=True, text=True).stdout.strip()
         self.assertEqual(floor("phone-sideways/suite"), "28")
         self.assertEqual(floor("tablet-sideways/suite"), "29")
-        self.assertEqual(floor("upgrade"), "24")
+        self.assertEqual(floor("upgrade"), "28")
         self.assertEqual(floor("phone-upright/words-list"), "16")
         self.assertEqual(floor("phone-upright/a-suite-with-no-count"), "1")
 
