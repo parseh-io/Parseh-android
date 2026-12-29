@@ -410,7 +410,10 @@ class Cell:
         page's heading and counts), or after 60 s."""
         s = self.screen
         s.tap("Review later")
-        s.wait("REVIEW LATER", timeout=60)
+        # The page's heading, "review later", drawn in capitals: the page gives its text, Android's tree what is drawn
+        # (the hub's card is "Review later"). Until a0.8.8 only the capitals were waited for: they came from a block read
+        # whole, which holds under 200 letters, and "2 minutes ago" for "just now" took it over.
+        s.wait(re.compile(r"^(review later|REVIEW LATER)$"), timeout=60)
         return self.labels_with(lambda label: text in label)
 
 

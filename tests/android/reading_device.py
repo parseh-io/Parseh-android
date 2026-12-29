@@ -3,14 +3,17 @@
 
 The device holds Parseh's own fixtures, made by its own scripts in the checkout the cell checks against, and nothing
 of the owner's: tests/vocab_harness.py's books and videos, tests/dictdoor_harness.py's small dictionaries, a text of
-two sentences kept by lib/texts.py, and the OPUS-MT English → Italian model the release check already needs.
+two sentences kept by lib/texts.py, and OPUS-MT's English → Chinese model, one of those the release check already
+needs: the smallest, since the app rightly refuses one the device has no free memory for (29 December 2026: the
+English → Italian model asks 641 MB, the emulator had 612).
 
   book      (step 4)  a word touched in a book's reader opens its cloud, which stays; another word moves it; a touch
                       beside it, and Android's back, close it with the page staying;
   video     (step 9)  a film plays after a touch on its picture, and from a line that is touched;
-  dictionary (step 5) the hub's Dictionary door, a form looked up, its entry with its source; back goes to the door;
+  dictionary (step 5) the hub's Dictionary door, a form looked up, its entry with its source; back goes up to
+                      the language's search, then to the door;
   texts     (step 6)  the hub's Texts shelf, a text, a chunk's gloss in its sheet; back closes the sheet, then goes up;
-  translation (8)     the app's own translator (:translator) turns a sentence into Italian, twice the same;
+  translation (8)     the app's own translator (:translator) turns a sentence into Chinese, twice the same;
   network   (step 13) a computer paired over the device's own network (10.0.2.2, no adb reverse); in airplane mode the
                       app answers and says the computer could not be reached; with the network back the sync goes through.
 
@@ -30,10 +33,11 @@ import time
 
 from acceptance import APP, document, pair_partner, start_partner, until
 from pages_a085_device import harness
-from translator_device import MODEL, later, screen_tap
+from translator_device import later, screen_tap
 from words_device import STORE, visible
 from words_list_device import back, keyboard_shown, put_tree, typed
 
+MODEL = "opus-mt-en-zh"
 MODELS = Path(os.environ.get("PARSEH_OPUSMT_DIST")
               or Path(__file__).resolve().parents[3] / "Parseh-translator-models/dist")
 TEXT = """
@@ -56,7 +60,7 @@ def model_tree(tree):
     for file in source.iterdir():
         (folder / file.name).symlink_to(file)
     (folder.parent / "directions.json").write_text(json.dumps(
-        {"en-it": {"model": MODEL, "got": time.strftime("%Y-%m-%d")}}))
+        {"en-zh": {"model": MODEL, "got": time.strftime("%Y-%m-%d")}}))
 
 
 def put_model(target, tree):
@@ -175,7 +179,7 @@ def dictionary(target, page):
     card = '[data-dd-lang="it"] '
     visible(page, card + 'input[name="q"]')
     screen_tap(target, page, card + 'input[name="q"]')
-    typed(target, "case")
+    typed(page, "case")
     assert page.js(f"document.querySelector('{card}input[name=\"q\"]').value") == "case"
     if keyboard_shown(target):
         back(target)         # puts the keyboard away, the page staying
@@ -192,9 +196,12 @@ def dictionary(target, page):
     assert "Edificio destinato ad abitazione" in senses, senses
     assert "Italian Wiktionary" in whole and "CC BY-SA" in whole, whole[-400:]
     print("PASS: the entry has its definition, its source and its licence", flush=True)
+    # Back is up, to the page the bar's ← names (lib/appbridge.js up()), never two steps at once.
+    back(target)
+    at(page, "/dictionary/it/")
     back(target)
     at(page, "/dictionary/")
-    print("PASS: Android's back goes from the entry to the Dictionary door", flush=True)
+    print("PASS: Android's back goes from the entry to its language's search, and from there to the Dictionary door", flush=True)
 
 
 def texts(target, page, tid):
@@ -222,10 +229,10 @@ def translation(target, page):
     until("Parseh's translation seam", lambda: page.js("!!window.ParsehMT"), 30)
     lines = []
     for _ in range(2):
-        ok, got = later(page, "ParsehMT.reading('en', 'it', 'The book is on the table.').then(r => [r.text, r.by.provider])")
+        ok, got = later(page, "ParsehMT.reading('en', 'zh', 'The children are reading a book in the garden.').then(r => [r.text, r.by.provider])")
         assert ok and got[1] == "opusmt", got
         lines.append(got[0])
-    assert "libro" in lines[0].lower() and lines[0] == lines[1], lines
+    assert "书" in lines[0] and lines[0] == lines[1], lines
     assert target.adb("shell", "pidof", APP + ":translator", check=False), "no translator process"
     print(f"PASS: the app's own translator, on the device, twice the same: {lines[0]!r}", flush=True)
 

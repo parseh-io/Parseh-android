@@ -229,6 +229,10 @@ def above(page, selector, name):
 
 def guess_and_choice(target, page):
     """tests/words_guess_harness.py's pair: kār-e a guess in the line, the card's part of speech, What to study."""
+    # Parseh asks one met word in five in a match instead of its own exercise, drawn by the day (wordstore: the word,
+    # today's date, its answers): on 29 December 2026 this card was a match, on the 28th its sentence. The line is what
+    # is looked at here, so the pair's matches are off, as its page's own setting turns them off.
+    page.api("/words/api/settings", {"code": "fa", "gloss": "en", "changes": {"types_off": ["match", "match_pictures"]}})
     page.goto("/words/fa-en/study")
     until("an exercise with its line", lambda: page.js("!!document.querySelector('#study-stage [data-wd-line] .wd-lw')"), 30)
     pos = page.js("document.querySelector('#study-stage [data-wd-pos]')?.innerText.trim() || ''")
@@ -378,44 +382,21 @@ def sounds(target, page, stack, video):
     assert row and row["drop"], f"the list of sounds not here after {time.time() - started:.0f} s: {row}"
     print(f"PASS: the list of sounds fetched and built on the device in {time.time() - started:.0f} s: {row['text']!r}",
           flush=True)
-    # the mark, in a look-up sheet: tests/vocab_harness.py's "Persian unglossed" video, whose words carry no sound of
-    # their own, on a device with no Persian dictionary (a book's or a vocabulary line's words carry theirs)
+    # the mark, in the dictionary's sheet: tests/vocab_harness.py's "Persian unglossed" video, whose words carry no sound
+    # of their own, over the small Persian dictionary of the part before, which holds none of them.  On a phone the
+    # cloud's "dictionary" hides the cloud and opens the entry in a sheet (youtube/lib/player.js openSheet)
     page.goto(video)
     until("the player's words", lambda: page.js("document.querySelectorAll('#segs .seg .fa .w').length > 0"), 60)
-    time.sleep(1)
-    seen, tried = None, []
-    for i in range(page.js("document.querySelectorAll('#segs .seg .fa .w').length")):
-        page.js(f"document.querySelectorAll('[data-t-w]').forEach(e => e.removeAttribute('data-t-w'));"
-                f" document.querySelectorAll('#segs .seg .fa .w')[{i}].setAttribute('data-t-w', '1'); true")
-        screen_tap(target, page, "[data-t-w]")
-        # the word's cloud: its gloss, then "dictionary" (the phone's way in, the computer's #dictmode is not drawn)
-        if not page.js("""(() => { const b = [...document.querySelectorAll('#cloud button')].find(x =>
-                x.textContent.trim() === 'dictionary' && x.getClientRects().length);
-                document.querySelectorAll('[data-t-d]').forEach(e => e.removeAttribute('data-t-d'));
-                if (b) b.setAttribute('data-t-d', '1'); return !!b; })()"""):
-            tried.append((page.js("document.querySelector('[data-t-w]').textContent.trim()"), "no 'dictionary' in its cloud"))
-            continue
-        screen_tap(target, page, "[data-t-d]")
-        try:
-            until("the word looked up", lambda: page.js("""(() => { const c = document.querySelector('#cloud');
-                return c && !c.hidden && !!c.querySelector('.dw') && !c.querySelector('.dwait'); })()"""), 15)
-        except AssertionError:
-            pass
-        text = page.js("(() => { const c = document.querySelector('#cloud'); return c && !c.hidden ? c.innerText.replace(/\\s+/g, ' ').trim() : ''; })()")
-        tried.append((page.js("document.querySelector('[data-t-w]').textContent.trim()"), text[:100]))
-        if "sound from KaamelDict" in text:
-            seen = text
-            break
-    print(f"the words touched and their look-ups: {tried}", flush=True)
-    if seen:
-        print(f"PASS: a word's look-up in the player says 'sound from KaamelDict': {seen[:160]!r}", flush=True)
-        back_closes(target, page, "the player's look-up", "#cloud:not([hidden])", "location.pathname")
-    else:
-        # not asserted: this check does not reach the dictionary's look-up of the app's player by touches (its cloud's
-        # "dictionary" opens no look-up it can read); Parseh's tests/sound_list_pages.mjs holds the mark at 390/320.
-        # UNCHECKED, not PASS: the release check's record lists it with the cells that did not reach it.
-        print("UNCHECKED: the player look-up's 'sound from KaamelDict' mark (not reached by touches on the device)", flush=True)
-        print(f"the words touched and their look-ups, for the record: {tried}", flush=True)
+    page.js("document.querySelector('#segs .seg .fa .w').setAttribute('data-t-w', '1'); true")
+    screen_tap(target, page, "[data-t-w]")
+    until("the cloud's 'dictionary'", lambda: page.js("""(() => { const b = document.querySelector('#cloud:not([hidden]) .mkdict');
+        return !!b && b.getClientRects().length > 0; })()"""), 10)
+    screen_tap(target, page, "#cloud .mkdict")
+    entry = until("the words looked up in the sheet", lambda: page.js("""(() => { const s = document.querySelector('.m-dsheet');
+        return s && s.querySelector('.dw') && !s.querySelector('.dwait') ? s.innerText.replace(/\\s+/g, ' ').trim() : ''; })()"""), 30)
+    assert "sound from KaamelDict" in entry, entry
+    print(f"PASS: a word's look-up in the player says 'sound from KaamelDict': {entry[:160]!r}", flush=True)
+    back_closes(target, page, "the player's look-up", ".m-dsheet", "location.pathname")
     # Remove
     row = reading_help(target, page)
     screen_tap(target, page, SOUNDS + " [data-drop]")

@@ -10,7 +10,7 @@ The release check on the computer runs the app on an emulator. A phone adds what
 
 ## What the release check covers
 
-Read from the check's code and from build 12's logs (28 December 2026). The suite reading-device and the upgrade cell's word are new in build 13 and count as covered only once a check has run them green; until then, and for build 12, their parts are not run. A suite's name is in brackets. "Pages" marks the suites that run only when Parseh's pages changed, and "every cell" those that normally run only when the app's own code changed ([what runs](releasing.md#build-and-test-on-your-machine)). When one of them does not run, its part of the step is not run either, and the release's record says so.
+Read from the check's code and from build 12's logs (28 December 2026). The suite reading-device and the upgrade cell's word are new in build 13: for build 12 their parts were not run. They first ran green on 29 December 2026, on Parseh before its a0.8.8 tag; build 13's own record says what ran for it. A suite's name is in brackets. "Pages" marks the suites that run only when Parseh's pages changed, and "every cell" those that normally run only when the app's own code changed ([what runs](releasing.md#build-and-test-on-your-machine)). When one of them does not run, its part of the step is not run either, and the release's record says so.
 
 | Step | Covered on the emulator | Covered by nothing |
 |---|---|---|
@@ -18,10 +18,10 @@ Read from the check's code and from build 12's logs (28 December 2026). The suit
 | 2. What you had | A book, a document, its unsaved line, a Review later item, the device's name, and from build 13 a word with its answers and its next review (upgrade) | A practice pack kept over an update |
 | 3. A cold start | The hub shows (release-smoke); four cold launches, then a touch (launch-device, pages); the time limits (responsive, every cell) | A phone's own speed |
 | 4. A word's cloud in a book | The cloud opens and stays, moves to another word, and closes by a touch beside it and by **back** (reading-device) | No part of the step |
-| 5. The Dictionary door | The door from the hub, a form looked up, its entry with source and licence, and **back** (reading-device), on small made-up dictionaries | A real dictionary's size |
+| 5. The Dictionary door | The door from the hub, a form looked up, its entry with source and licence, and **back** to the language's search and then to the door (reading-device), on small made-up dictionaries | A real dictionary's size |
 | 6. The Texts shelf | The shelf from the hub, a text, a chunk's gloss in its sheet, and **back** (reading-device) | A text glossed on the device |
 | 7. Sheets and the keyboard | Each sheet's last button above the gesture bar, **back**, and a search with the emulator's keyboard; the Persian text is put in without its keys (words-list and a085-pages, pages) | The phone's own keyboard and gesture bar |
-| 8. A translation on the phone | A sentence translated twice by the app's own translator (reading-device); one by the page's translator in the Words study page (words-device, pages). The translator's code is held to its reference on the computer | A translation asked for in a book's reader; a phone's speed |
+| 8. A translation on the phone | A sentence translated twice by the app's own translator, into Chinese, with its smallest model (reading-device); one by the page's translator in the Words study page (words-device, pages). The translator's code is held to its reference on the computer | A translation asked for in a book's reader; the larger models (the English → Italian one asks 641 MB of free memory); a phone's speed |
 | 9. A video | Full screen and **back** (suite); playing after a touch, and from a touched line (reading-device) | A film's sound as heard |
 | 10. A share | Shares with Parseh open and stopped (suite, answers) | Your own other apps |
 | 11. Microphone and camera | A recording and a photo, both emulated (suite) | The real ones; the recording played back |

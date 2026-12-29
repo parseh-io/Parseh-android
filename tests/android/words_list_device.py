@@ -17,7 +17,7 @@ the APK's own payload and paired.
   4. "On this device only" with the computer silent (SIGSTOP) and a change here it has not had: after the device's
      sync attempt the sheet greys it and says why;
   5. reset on every device (two presses), then Bring back: every schedule as it was;
-  6. a set of your own: New set… named with the keyboard; a word put in from its page; Add a word, its chooser
+  6. a set of your own: New set… named with the keyboard up; a word put in from its page; Add a word, its chooser
      ("Put it in a set", Android's own list picker) on the set; the card counts them; Topics names it; studying it
      starts with its first word, and says so;
   7. the fill-in in the mobile interface: "Tap a blank to choose its word." under the bank; the blank filled by
@@ -91,9 +91,14 @@ def back(target):
     time.sleep(1)
 
 
-def typed(target, text):
-    """Typed by the device's own keyboard (ASCII: adb's input text)."""
-    target.adb("shell", "input", "text", text)
+def typed(page, text):
+    """Typed into the field that has the cursor, a letter at a time, as a keyboard's commit arrives (an insertText
+    input event). Not adb's `input text`: that comes as a hardware keyboard's keys, and Google's keyboard now and then
+    answered the first of them so late that the page got it twice, from Android and from the keyboard ("bbanc", 29
+    December 2026, on a0.8.7's build too)."""
+    for letter in text:
+        page.cdp("Input.insertText", text=letter)
+        time.sleep(.05)
     time.sleep(1)
 
 
@@ -200,18 +205,17 @@ def run(target, page, stack, apk, tmp, checkout):
     else:
         assert all(b <= kb["vv"] for b in kb["rows"]), kb
         print("PASS: the soft keyboard is up and the first rows stay in view:", kb, flush=True)
-    typed(target, "banc")
+    typed(page, "banc")
     until("the search", lambda: rows(page) == ["banca"], 10)
     back(target)                     # the keyboard goes; the page stays
     assert not keyboard_shown(target) and page.js("location.pathname") == "/words/it-en/list"
-    print("PASS: 'banc' typed with the keyboard finds banca", flush=True)
+    print("PASS: 'banc' typed, the keyboard up, finds banca", flush=True)
 
     page.goto("/words/fa-en/list")
     visible(page, "[data-wl-row]", 20)
     screen_tap(target, page, "[data-wl-q]")
     until("the soft keyboard", lambda: keyboard_shown(target), 10)
-    # adb types ASCII only: the text goes in as a keyboard's commit does (Input.insertText, an insertText input
-    # event), in Arabic letters: ي (U+064A) where Persian writes ی (U+06CC).
+    # as `typed`, in Arabic letters: ي (U+064A) where Persian writes ی (U+06CC).
     page.cdp("Input.insertText", text="ديروز")
     until("the Persian search", lambda: rows(page) == ["دیروز"], 10)
     print("PASS: ديروز in Arabic letters finds دیروز", flush=True)
@@ -310,7 +314,7 @@ def run(target, page, stack, apk, tmp, checkout):
     screen_tap(target, page, "[data-wl-set-new]")
     visible(page, "[data-wl-new-set-sheet] [data-wl-set-new-name]", 10)
     screen_tap(target, page, "[data-wl-set-new-name]")
-    typed(target, "Colours")
+    typed(page, "Colours")
     back(target)                     # the keyboard goes; the sheet stays
     assert page.js("document.querySelector('[data-wl-set-new-name]')?.value") == "Colours"
     screen_tap(target, page, "[data-wl-set-new-go]")
@@ -352,12 +356,12 @@ def run(target, page, stack, apk, tmp, checkout):
     assert page.js("document.querySelector('[data-add-set] select').value") == sid
     assert visible(page, "[data-add-set-says]") == "It comes when you study Colours."
     screen_tap(target, page, "[data-add-q]")
-    typed(target, "arancione")
+    typed(page, "arancione")
     back(target)
     screen_tap(target, page, "[data-add-look]")
     visible(page, ".wd-cand [data-own]", 15)
     screen_tap(target, page, ".wd-cand [data-own]")
-    typed(target, "orange")
+    typed(page, "orange")
     back(target)
     screen_tap(target, page, ".wd-cand [data-add-go]")
     words = until("arancione in Colours", lambda: (lambda w: [x["key"] for x in w] if len(w) == 2 else None)(
@@ -369,7 +373,7 @@ def run(target, page, stack, apk, tmp, checkout):
         "document.querySelector('[data-wl-set]').innerText.replace(/\\s+/g, ' ')")), card
     topics = page.js("[...document.querySelectorAll('.wd-topic, [data-topic]')].map(e => e.textContent)").__str__()
     assert "Colours (your set)" in topics, topics
-    print(f"PASS: the set Colours made with the keyboard, {first['key']} put in from its page and arancione from Add "
+    print(f"PASS: the set Colours named with the keyboard up, {first['key']} put in from its page and arancione from Add "
           f"a word ({chose}), the card '2 words · 2 not studied yet', Topics 'Colours (your set)'",
           flush=True)
     screen_tap(target, page, "[data-wl-set-study]")
