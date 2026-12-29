@@ -33,6 +33,7 @@ APP = "io.parseh.app"
 SENDER = "org.example.parsehsender"
 NOTHING = re.compile(r"^Nothing flagged")      # Review later's own words for an empty list
 TREE_SECONDS = 10
+TYPING_TRIES = 4      # how often a text is typed before a field that does not hold it exactly is red
 STORE = "/data/data/" + APP + "/no_backup"
 TAG = re.compile(r"^android-[^-]+-([1-9][0-9]*)$")
 
@@ -99,6 +100,15 @@ def shown_version(labels):
         if match:
             return match.group(1)
     return None
+
+
+def put_in(was, value, text):
+    """`text` is `was` with exactly `value` put in at one place. Android's tree may leave out the blank lines `was`
+    ends with, and then show them before `value`: that counts too."""
+    if text.startswith(was) and text[len(was):].strip() == value:
+        return True
+    return len(text) == len(was) + len(value) and any(
+        text == was[:i] + value + was[i:] for i in range(len(was) + 1))
 
 
 class Checks:
@@ -255,13 +265,18 @@ class Cell:
         index = labels.index("This device")
         return labels[index + 1] if index + 1 < len(labels) else None
 
-    def type_into(self, fits, value, before=None, place=None):
-        """Type `value` into the field that fits, once it has the cursor, and see it there. A sheet that is still
-        opening takes neither the tap nor the letters (28 December 2026); a field left untouched is tried again."""
+    def type_into(self, fits, value, before=None, place=None, adds=False):
+        """Type `value` with the keyboard into the field that fits, once it has the cursor, and read back what arrived:
+        the field holds exactly `value`, or, where it `adds` to a text, that text with exactly `value` put in. Anything
+        else is taken out again and typed anew, TYPING_TRIES times in all, each in the log: Google's keyboard on the
+        emulator now and then gives the first letter twice (29 December 2026). A sheet that is still opening takes
+        neither the tap nor the letters (28 December 2026); a field left untouched is tried again too."""
         s = self.screen
         cursor = "(e => !!e && (/^(INPUT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable) && e.id)(document.activeElement)"
-        for attempt in range(4):
+        was, now = None, None
+        for attempt in range(1, TYPING_TRIES + 1):
             field = self._wait_nodes(lambda n: fits(n) and n.shown and not n.covered)[0]
+            was = field.text if was is None else was
             s.tap_at(*(place(field) if place else field.centre))
             end = time.monotonic() + 5
             while (at := s.page.js(cursor)) != field.id and at is not None and time.monotonic() < end:
@@ -272,16 +287,42 @@ class Cell:
                 if before:
                     before()
                 s.text(value)
-            end = time.monotonic() + 5
-            while time.monotonic() < end:
-                now = next((n.text for n in s.nodes() if fits(n)), field.text)
-                if value in now:
-                    return
-                time.sleep(0.5)
-            if now != field.text:
-                raise AssertionError(f"{value!r} typed into {field.id!r} arrived as {now!r}")
-            say(f"NOTE: the field {field.id!r} did not take {value!r} (the cursor was in {at!r}); again")
-        raise AssertionError(f"the field {field.id!r} did not take {value!r} in 4 tries")
+            arrived = (lambda text: put_in(was, value, text)) if adds else (lambda text: text == value)
+            now = self._reads(fits, arrived, field.text)
+            if arrived(now):
+                if attempt > 1:
+                    say(f"NOTE: the field {field.id!r} has {value!r} exactly on try {attempt}")
+                return
+            if now == field.text:
+                say(f"NOTE: try {attempt} of {TYPING_TRIES}: the field {field.id!r} did not take {value!r} "
+                    f"(the cursor was in {at!r})")
+                continue
+            say(f"NOTE: try {attempt} of {TYPING_TRIES}: {value!r} typed into {field.id!r} arrived as {now!r}")
+            if attempt < TYPING_TRIES:
+                self._take_out(fits, field.id, was if adds else "", now, adds)
+        raise AssertionError(f"the field {field.id!r} did not take {value!r} exactly in {TYPING_TRIES} tries; it holds {now!r}")
+
+    def _reads(self, fits, wanted, text):
+        """The field's text once it is as wanted, or as it is after 5 s; `text` while the field cannot be read."""
+        end = time.monotonic() + 5
+        while True:
+            text = next((n.text for n in self.screen.nodes() if fits(n)), text)
+            if wanted(text) or time.monotonic() > end:
+                return text
+            time.sleep(0.5)
+
+    def _take_out(self, fits, name, was, now, adds):
+        """The field as it was before the typing: emptied, or, where the typing added to a text, only what it added
+        deleted, from the cursor back."""
+        s = self.screen
+        if adds:
+            s.adb("shell", "input", "keyevent", *["KEYCODE_DEL"] * max(0, len(now) - len(was)))
+        else:
+            s.select_all()
+            s.key("KEYCODE_DEL")
+        left = self._reads(fits, lambda text: text == was, now)
+        if left != was:
+            raise AssertionError(f"the field {name!r} could not be cleared of what was typed: it holds {left!r}")
 
     def rename(self, name):
         s = self.screen
@@ -304,8 +345,8 @@ class Cell:
             return n.id.endswith("src") and title in n.text
         self._wait_nodes(editor, 90)
         # Into the text itself: the editor's lower part sits under the insert bar (Undo, Note, ...).
-        self.type_into(editor, draft, place=lambda n: ((n.box[0] + n.box[2]) // 2,
-                                                       min(n.box[1] + 150, (n.box[1] + n.box[3]) // 2)),
+        self.type_into(editor, draft, adds=True,
+                       place=lambda n: ((n.box[0] + n.box[2]) // 2, min(n.box[1] + 150, (n.box[1] + n.box[3]) // 2)),
                        before=lambda: s.adb("shell", "input", "keycombination", "113", "123"))   # Ctrl+End
         state = s.wait(re.compile(r"^Not saved yet"), timeout=30)
         s.key("KEYCODE_BACK")      # the keyboard only

@@ -205,6 +205,83 @@ class WhatWasKept(unittest.TestCase):
         self.assertEqual(made.unread, ["the item"])
 
 
+class WhatArrivedInAField(unittest.TestCase):
+    """A text typed through the emulator's keyboard is read back: the exact text goes on, any other is taken out and
+    typed again, a bounded number of times, each in the log."""
+
+    def typed(self, start, value, arrivals, adds=False, stuck=False):
+        """The field's text at the end, the log and how often it was typed; `arrivals`: what each typing puts in."""
+        from screen import Node
+        field = types.SimpleNamespace(text=start, whole=False)
+        notes, typings, clock, arrivals = [], [], [0.0], iter(arrivals)
+        made = cell.Cell("emulator-0", cell.Checks(notes.append))
+        s = made.screen
+
+        def nodes():
+            return [Node.of_page({"text": field.text, "desc": "", "id": "f", "cls": "EditText", "control": True,
+                                  "own": True, "enabled": True, "box": [0, 100, 300, 200], "covered": False}, (0, 0), 1)]
+
+        def text(asked):
+            typings.append(asked)
+            field.text = ("" if field.whole else field.text) + next(arrivals)
+            field.whole = False
+
+        def delete(count):
+            if not stuck:
+                field.text = "" if field.whole else field.text[:len(field.text) - count]
+            field.whole = False
+
+        s.nodes, s.text, s.tap_at = nodes, text, lambda x, y: None
+        s.page = types.SimpleNamespace(js=lambda expression: "f")
+        s.select_all = lambda: setattr(field, "whole", True)
+        s.key = lambda code: delete(1)
+        s.adb = lambda *args, **kwargs: delete(args.count("KEYCODE_DEL"))
+        with unittest.mock.patch.object(cell, "say", notes.append), \
+                unittest.mock.patch("time.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+                unittest.mock.patch("time.monotonic", lambda: clock[0]):
+            try:
+                made.type_into(lambda n: n.id == "f", value, before=None if adds else s.select_all, adds=adds)
+            except AssertionError as error:
+                return field.text, notes, typings, str(error)
+        return field.text, notes, typings, None
+
+    def test_the_exact_text_is_typed_once_and_says_nothing(self):
+        self.assertEqual(self.typed("sdk_phone", "check-1", ["check-1"]), ("check-1", [], ["check-1"], None))
+
+    def test_a_doubled_first_letter_is_cleared_and_typed_again(self):
+        text, notes, typings, error = self.typed("sdk_phone", "check-1", ["ccheck-1", "check-1"])
+        self.assertEqual((text, len(typings), error), ("check-1", 2, None))
+        self.assertIn("try 1 of 4: 'check-1' typed into 'f' arrived as 'ccheck-1'", notes[0])
+        self.assertIn("exactly on try 2", notes[1])
+
+    def test_in_a_text_only_what_was_typed_is_taken_out(self):
+        text, notes, typings, error = self.typed("# Title\n\n", "draft", ["ddraft", "draft"], adds=True)
+        self.assertEqual((text, len(typings), error), ("# Title\n\ndraft", 2, None))
+        self.assertIn("arrived as '# Title\\n\\nddraft'", notes[0])
+
+    def test_a_field_that_took_nothing_is_tried_again(self):
+        text, notes, typings, error = self.typed("# Title\n", "draft", ["", "draft"], adds=True)
+        self.assertEqual((text, len(typings), error), ("# Title\ndraft", 2, None))
+        self.assertIn("did not take 'draft'", notes[0])
+
+    def test_never_exact_is_red_after_the_last_try_with_every_try_in_the_log(self):
+        text, notes, typings, error = self.typed("", "check-1", ["ccheck-1"] * 9)
+        self.assertEqual((text, len(typings), len(notes)), ("ccheck-1", cell.TYPING_TRIES, cell.TYPING_TRIES))
+        self.assertIn("exactly in 4 tries; it holds 'ccheck-1'", error)
+
+    def test_a_field_that_cannot_be_cleared_is_red_at_once(self):
+        _, _, typings, error = self.typed("# Title\n", "draft", ["ddraft", "draft"], adds=True, stuck=True)
+        self.assertEqual(len(typings), 1)
+        self.assertIn("could not be cleared", error)
+
+    def test_put_in_wants_the_whole_text_around_it(self):
+        self.assertTrue(cell.put_in("ab", "x", "axb"))
+        self.assertTrue(cell.put_in("# Title", "draft", "# Title\n\ndraft"))
+        self.assertFalse(cell.put_in("# Title", "draft", "# Title\n\nddraft"))
+        for other in ("axxb", "ax", "abx!", "ab"):
+            self.assertFalse(cell.put_in("ab", "x", other), other)
+
+
 class TheRecordLines(unittest.TestCase):
     def test_every_check_prints_one_pass_or_fail_line(self):
         lines = []
