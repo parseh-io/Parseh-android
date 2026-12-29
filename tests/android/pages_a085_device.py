@@ -25,6 +25,7 @@ import sys
 import time
 
 from acceptance import APP, until
+from drawday import drawn_as_on
 from translator_device import screen_tap
 from words_cards_device import fresh
 from words_device import STORE, visible
@@ -229,12 +230,12 @@ def above(page, selector, name):
 
 def guess_and_choice(target, page):
     """tests/words_guess_harness.py's pair: kār-e a guess in the line, the card's part of speech, What to study."""
-    # Parseh asks one met word in five in a match instead of its own exercise, drawn by the day (wordstore: the word,
-    # today's date, its answers): on 29 December 2026 this card was a match, on the 28th its sentence. The line is what
-    # is looked at here, so the pair's matches are off, as its page's own setting turns them off.
-    page.api("/words/api/settings", {"code": "fa", "gloss": "en", "changes": {"types_off": ["match", "match_pictures"]}})
-    page.goto("/words/fa-en/study")
-    until("an exercise with its line", lambda: page.js("!!document.querySelector('#study-stage [data-wd-line] .wd-lw')"), 30)
+    # One met word in five is asked in a match instead of its own exercise, drawn by the day: on 29 December 2026 this
+    # card was a match, on the 28th its sentence. The line is what is looked at here: drawn as on Parseh's own day.
+    with drawn_as_on(target):
+        page.goto("/words/fa-en/study")
+        until("an exercise with its line",
+              lambda: page.js("!!document.querySelector('#study-stage [data-wd-line] .wd-lw')"), 30)
     pos = page.js("document.querySelector('#study-stage [data-wd-pos]')?.innerText.trim() || ''")
     assert pos, "no part-of-speech pill on the card"
     print(f"PASS: the card's part of speech: {pos!r}", flush=True)
