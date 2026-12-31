@@ -141,10 +141,11 @@ class TheExpectedPasses(unittest.TestCase):
         def floor(unit):
             return subprocess.run(["bash", "-c", function + f"\nexpected {unit}"], cwd=ROOT, check=True,
                                   capture_output=True, text=True).stdout.strip()
-        self.assertEqual(floor("phone-sideways/suite"), "28")
-        self.assertEqual(floor("tablet-sideways/suite"), "29")
-        self.assertEqual(floor("upgrade"), "28")
-        self.assertEqual(floor("phone-upright/words-list"), "16")
+        said = json.loads((ROOT / "tests/android/expected-passes.json").read_text())
+        self.assertEqual(floor("phone-sideways/suite"), str(said["suite"] - 1))
+        self.assertEqual(floor("tablet-sideways/suite"), str(said["suite"]))
+        self.assertEqual(floor("upgrade"), str(said["upgrade"]))
+        self.assertEqual(floor("phone-upright/words-list"), str(said["words-list"]))
         self.assertEqual(floor("phone-upright/a-suite-with-no-count"), "1")
 
     def test_the_locked_sync_runs_the_first_sync_under_the_lock(self):

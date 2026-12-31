@@ -460,7 +460,7 @@ def run():
                         help="deliver a real JobScheduler timeout after ten minutes of hourly work")
     parser.add_argument("--only", choices=["shell", "shares", "pairing", "paired", "locked-sync", "bridge", "exports", "export-recovery", "imports", "platform", "stays-alive", "responsive", "answers", "work-cards",
                                         "words-device", "words-readings", "words-after", "words-list", "words-cards", "sync-device",
-                                        "launch-device", "a085-pages", "site-view", "reading-device"])
+                                        "launch-device", "a085-pages", "site-view", "reading-device", "build-end"])
     parser.add_argument("--away-minutes", type=float, default=10,
                         help="how long --only stays-alive spends in another app before it comes back")
     args = parser.parse_args()
@@ -629,6 +629,13 @@ def run():
                     import_checks(target, page, stack, tmp, args.fixture_checkout.resolve(), "film")
                 platform_checks(target, target.page(stack), stack)
             except Exception as error:
+                failures.append(error)
+        if args.only in (None, "build-end"):
+            from build_end import run as build_end
+            try:
+                build_end(target, target.page(stack), stack, tmp, args.fixture_checkout.resolve())
+            except Exception as error:
+                print("FAIL: a build and its engine's end:", error, flush=True)
                 failures.append(error)
         if failures:
             raise ExceptionGroup("Installed Android acceptance", failures)

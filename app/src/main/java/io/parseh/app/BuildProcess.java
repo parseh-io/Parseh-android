@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -22,12 +23,14 @@ import org.json.JSONObject;
  * {@code BuildProcess.run(script, argvJson, cwd, timeoutMs)} from the engine's Python, and the tool runs in
  * ":build" with a Python of its own (BuildService), so the engine's server keeps answering the pages meanwhile.
  * Answers {"returncode", "stdout", "stderr"} as JSON and blocks only the calling thread. The process stays
- * between the builds of one import and goes after a minute without one.
+ * between the builds of one import and goes after a minute without one. It goes at once when the engine ends, also
+ * when Android kills the engine and no code of ours runs there: the build holds ENGINE and hears of its end.
  */
 public final class BuildProcess {
     private BuildProcess() {}
     private static final long KEEP_MS = 60_000;
     private static final long CONNECT_MS = 30_000;
+    private static final IBinder ENGINE = new Binder();
     private static Context context;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService CALLS = Executors.newCachedThreadPool();
@@ -48,7 +51,7 @@ public final class BuildProcess {
         }
         try {
             build = connect().get(CONNECT_MS, TimeUnit.MILLISECONDS);
-            Future<String> call = CALLS.submit(() -> build.run(script, argvJson, cwd));
+            Future<String> call = CALLS.submit(() -> build.run(script, argvJson, cwd, ENGINE));
             try {
                 return timeoutMs > 0 ? call.get(timeoutMs, TimeUnit.MILLISECONDS) : call.get();
             } catch (TimeoutException late) {

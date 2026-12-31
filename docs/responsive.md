@@ -34,6 +34,7 @@ Parseh runs its tools inside the engine in the app mode, a reader's build among 
 - The answer is `{"returncode", "stdout", "stderr"}`. Only the calling thread waits.
 - The process is bound with the engine's importance and runs builds at background priority. It stays between the builds of one import and ends a minute after the last one, freeing its memory.
 - A timeout stops the process, and the next build starts a fresh one.
+- **No build outlives its engine** (from build 14). When the engine ends, also when Android kills it, `:build` ends at once: it holds a binder of the engine's and is told of its end. Parseh finds the work unfinished at its next start and does it again. Before, the build went on by itself, beside the one the next start began.
 
 Measured on the slowed emulator, while a 300-chapter Persian book was imported. Its reader's build (`tex2html.py`) took 56–62 s. The middle column is a0.7.4; the right-hand ones send the build to `:build`, first from a test hook on a0.7.4, then by Parseh a0.7.5 itself, whose long work runs at nice 19 in the app mode.
 
