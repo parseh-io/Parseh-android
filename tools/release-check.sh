@@ -119,6 +119,7 @@ if [[ $host_only == true ]]; then mode=host-only; fi
 records begin "$out" --mode "$mode" --commit "$commit" ${cause:+--cause "$cause"}
 note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$record"; }
 emulator_pid=
+relay_pid=
 cleanup() {
   if [[ -n $emulator_pid ]]; then stop_emulator; fi   # only the one this check started
 }
@@ -285,8 +286,13 @@ logcat_pid=
 boot_emulator() {   # boot_emulator CELL: a freshly wiped emulator, its device log kept beside the units' logs
   local cell=$1 avd
   avd=$(avd_for "$cell")
+  # The emulator drops adb when the device sends one very long message, so adb reaches it through tools/adb_relay.py,
+  # which keeps them short. The serial stays the same; only the emulator's own adb port is another.
+  python3 -B tools/adb_relay.py "$phone_port" > "$out/cells/$cell.adb-relay.log" 2>&1 &
+  relay_pid=$!
   # Software drawing needs emulator 37.3.10 or later: 37.2.13 crashed in SwiftShader during film playback.
-  emulator -avd "$avd" -port "$phone_port" -wipe-data -no-window -no-boot-anim -no-snapshot -noaudio \
+  ANDROID_ADB_SERVER_PORT=$((phone_port + 202)) emulator -avd "$avd" -ports "$phone_port,$((phone_port + 201))" \
+    -wipe-data -no-window -no-boot-anim -no-snapshot -noaudio \
     -gpu software -feature -Vulkan > "$out/cells/$cell.emulator.log" 2>&1 &
   emulator_pid=$!
   local began=$SECONDS
@@ -314,6 +320,8 @@ stop_emulator() {   # the one emulator this check started, by its own serial and
     timeout 120 tail --pid="$emulator_pid" -f /dev/null || kill "$emulator_pid" 2>/dev/null || true
     emulator_pid=
   fi
+  [[ -n $relay_pid ]] && { kill "$relay_pid" 2>/dev/null; relay_pid=; }
+  return 0
 }
 expected() {   # expected UNIT: the unit's own floor, else its suite's (phone-sideways/suite, then suite)
   jq -r --arg u "$1" --arg s "${1#*/}" '.[$u] // .[$s] // 1' tests/android/expected-passes.json
