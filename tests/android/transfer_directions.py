@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Screen-off user-requested heavy-file download and calls-only upload on the released protocol."""
 import hashlib
+import json
 import re
 import tarfile
 import time
@@ -70,6 +71,21 @@ def after_wake(page, path):
             until("the page back after its reload", back_again, 30)
 
 
+def shelf_followed(page, name):
+    """The Videos shelf left open while a film moved draws itself again once shown (Parseh's shelfWatch). That reload
+    cancels a navigation begun just before it, so the page is left only once the shelf shows the film: build 13's first
+    whole check went to Books inside those milliseconds and stayed on Videos (31 December 2026)."""
+    if page.js("location.pathname") != "/m/videos/":
+        return
+    def shown():
+        try:
+            return page.js("document.readyState === 'complete' && !!window.ParsehPage && document.body.innerText"
+                           f".includes({json.dumps(name)})")
+        except RuntimeError:      # asked while the page was going
+            return False
+    until(f"the Videos shelf shown again to list {name}", shown, 30)
+
+
 def fetch_one(target, page, host, peer, denied):
     # Let the normal shelf exchange obtain only the inventory for this film.
     page.api("/m/holds/api/light", {"kinds": {"video": True}})
@@ -90,6 +106,7 @@ def fetch_one(target, page, host, peer, denied):
     duration = locked(target, host, sha, "chunks.jsonl", denied, "individual fetch",
                       ("Parseh is fetching a file from ", r"^(Receiving|Saving) " + name))
     check_files(target, files)
+    shelf_followed(page, name)
     assert any(f["inner"] == "media.mp4" and f["here"] for f in after_wake(page, path)["files"])
     page.api("/m/holds/api/light", {"kinds": {"video": False}})
     print(f"PASS: requested a single omitted heavy file, fetched {SIZE} verified bytes under its "
@@ -121,6 +138,7 @@ def upload(target, page, host, peer, denied):
     work_door(page)
     duration = locked(target, host, sha, "uploads.jsonl", denied, "device upload",
                       ("Parseh is syncing with ", r"^Sending " + name))
+    shelf_followed(page, name)
     for rel, expected in files.items():
         with (host.tree / rel).open("rb") as stream:
             assert hashlib.file_digest(stream, "sha256").hexdigest() == expected, rel
