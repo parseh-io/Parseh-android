@@ -135,15 +135,20 @@ def book(target, page, path):
     second = until("the other word's cloud", lambda: (lambda now: now if now and now != first else None)(cloud(page)), 10)
     print(f"PASS: another word moves the cloud: {second[:60]!r}", flush=True)
 
-    beside = """(() => { for (let y = innerHeight * .2; y < innerHeight * .85; y += 9)
-        for (let x = 6; x < innerWidth; x += 9) { const e = document.elementFromPoint(x, y);
-            if (e && e.closest('main') && !e.closest('.w, .wd, .row, .lab, #cloud, a, button, input, select, textarea'))
-                return [x, y, devicePixelRatio]; }
-        return null; })()"""
-    point = page.js(beside)
+    # A bare place of the page, 24 px or more from anything a finger can press: Android gives a touch closer than that
+    # to the button (on a phone held sideways, 5 px under the bar's back button, the book was left).
+    point = page.js("""(() => { const press = [...document.querySelectorAll('a, button, input, select, textarea, .w, .wd, .lab, #cloud')]
+            .map(e => e.getBoundingClientRect()).filter(r => r.width && r.height);
+        for (let y = innerHeight * .2; y < innerHeight * .85; y += 9)
+            for (let x = 6; x < innerWidth; x += 9) { const e = document.elementFromPoint(x, y);
+                if (e && e.closest('main') && !e.closest('.w, .wd, .row, .lab, #cloud, a, button, input, select, textarea')
+                    && press.every(r => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom)) >= 24))
+                    return [x, y, devicePixelRatio]; }
+        return null; })()""")
     assert point, "nowhere beside the cloud to touch"
     touch(target, point)
     until("the cloud closed by a touch beside it", lambda: not cloud(page), 10)
+    assert page.js("location.pathname") == path, ("the touch beside the cloud left the book", page.js("location.pathname"))
     print("PASS: a touch beside the cloud closes it", flush=True)
 
     screen_tap(target, page, ".p1 .w")
