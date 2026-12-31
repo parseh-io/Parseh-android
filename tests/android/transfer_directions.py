@@ -113,6 +113,40 @@ def fetch_one(target, page, host, peer, denied):
           f"foreground service, still exchanging at {duration:.1f}s locked", flush=True)
 
 
+def press_at_waking(target, page, folder):
+    """A press in the very moment the screen comes back must arrive. The shelf shown again finds itself changed and
+    loads itself anew; a browser gives way to the load begun last, so on Parseh 3afc17b5 the press was lost in 12 of
+    40 tries (31 December 2026; mended in Parseh's lib/pagezoom.js). Ten presses come from outside, ten are begun by
+    the page in the event that shows it. The film's date is moved, not its bytes: the shelf changes, sync has nothing."""
+    stamp = "fetch('/api/shelf-stamp?kind=videos', {cache: 'no-store'}).then(r => r.json()).then(j => j.stamp)"
+    press = "location.assign('/m/books/')"
+    lost = []
+    for i in range(20):
+        inside = i % 2
+        page.goto("/m/videos/")
+        before = page.js(stamp)
+        time.sleep(.3)   # the page has taken its own stamp at its load
+        sleep_screen(target)
+        target.adb("shell", "run-as", APP, "touch", STORE + folder + "/video.json")
+        if inside:
+            page.js("document.addEventListener('visibilitychange', () => { if (!document.hidden) " + press + " }); true")
+        wake(target)
+        if not inside:
+            page.js(f"setTimeout(() => {press}, 0); true")
+        time.sleep(.9)
+        def rests():
+            try:
+                return page.js("document.readyState === 'complete' && location.pathname")
+            except RuntimeError:      # asked while the page was going
+                return None
+        at = until("a page after the press at waking", rests, 20)
+        assert page.js(stamp) != before, "the shelf had not changed: nothing was tried"
+        if at != "/m/books/":
+            lost.append(("the page's own" if inside else "outside", i, at))
+    assert not lost, f"{len(lost)} of 20 presses at waking were lost to the shelf's own reload: {lost}"
+    print("PASS: 20 of 20 presses in the moment of waking arrived, while the shelf had changed under the lock", flush=True)
+
+
 def upload(target, page, host, peer, denied):
     # Seed a disposable device-only shelf atomically so the scanner sees a whole
     # locally made unit. The only code sending it to the computer is Parseh.
@@ -145,6 +179,7 @@ def upload(target, page, host, peer, denied):
     check_files(target, files)
     print(f"PASS: /__work kept the sync busy through its send; computer received {SIZE} verified bytes "
           f"with the engine in the foreground and the screen still locked at {duration:.1f}s", flush=True)
+    press_at_waking(target, page, folder)
 
 
 def run(target, page, host, peer, denied):
