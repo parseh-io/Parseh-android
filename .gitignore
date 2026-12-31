@@ -1,6 +1,7 @@
 .gradle/
 build/
 local.properties
+tools/android-env.local.sh
 __pycache__/
 *.jks
 *.keystore

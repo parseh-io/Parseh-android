@@ -2,8 +2,8 @@
 """The site view's capture (app/src/main/assets/site_capture.js) on stand-in pages of an online dictionary.
 
 The pages in tests/fixtures/site/ have the structure of the pages the owner saved from the site and invented words.
-No request goes to the site. The script runs in a headless Chromium already on this machine (Playwright's headless
-shell, or PARSEH_HEADLESS_SHELL), never one this test installs; without one the test is skipped and says so.
+No request goes to the site. The script runs in a headless Chromium already on this machine (PARSEH_HEADLESS_SHELL,
+the one Parseh's tests/laystore.py laid in PARSEH_TEST_STORE, or Playwright's), never one this test installs; without one the test is skipped and says so.
 """
 import json
 import os
@@ -18,14 +18,16 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SCRIPT = ROOT / "app/src/main/assets/site_capture.js"
 PAGES = HERE / "fixtures/site"
-WORK = Path(os.environ.get("PARSEH_TEST_TMP", Path.home() / ".cache/parseh-a087-android"))
+WORK = Path(os.environ.get("PARSEH_TEST_TMP", ROOT / "build/site-capture"))
 
 
 def headless_shell():
     named = os.environ.get("PARSEH_HEADLESS_SHELL")
     if named:
         return named if os.access(named, os.X_OK) else None
-    for found in sorted((Path.home() / ".cache/ms-playwright").glob("chromium_headless_shell-*/*/chrome-headless-shell")):
+    laid = os.environ.get("PARSEH_TEST_STORE")
+    for found in [*(sorted(Path(laid).glob("chromium/chrome-*/chrome")) if laid else []),
+                  *sorted((Path.home() / ".cache/ms-playwright").glob("chromium_headless_shell-*/*/chrome-headless-shell"))]:
         if os.access(found, os.X_OK):
             return str(found)
     return None
@@ -45,7 +47,9 @@ def capture(page, html=None):
                  % json.dumps(SCRIPT.read_text(encoding="utf-8")))
         target = Path(tmp) / page
         target.write_text(html.replace("</body>", probe + "</body>"), encoding="utf-8")
+        # Chrome for Testing starts with trial features on, and with them its --dump-dom never ends
         done = subprocess.run([SHELL, "--headless", "--disable-gpu", "--no-first-run",
+                               "--disable-field-trial-config", "--disable-background-networking",
                                "--user-data-dir=" + str(Path(tmp) / "profile"), "--virtual-time-budget=3000",
                                "--dump-dom", target.as_uri()],
                               capture_output=True, text=True, timeout=180)   # a loaded machine is slow to start it

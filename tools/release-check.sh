@@ -72,7 +72,7 @@ emulator_version=$(emulator -version 2>/dev/null | sed -n 's/^Android emulator v
 for style in siunitx.sty physics.sty; do kpsewhich "$style" >/dev/null || missing+=("$style"); done
 # The translator's Java is held to the reference on the real converted models (docs/translator.md).
 opusmt_dist=$(realpath -m "${PARSEH_OPUSMT_DIST:-$root/../Parseh-translator-models/dist}")
-[[ -f "$opusmt_dist/opus-mt-tr-en/encoder_model.int8.onnx" ]] || missing+=("the OPUS-MT models at $opusmt_dist (set PARSEH_OPUSMT_DIST)")
+[[ -f "$opusmt_dist/opus-mt-tr-en/encoder_model.int8.onnx" ]] || missing+=("the OPUS-MT models at $opusmt_dist (python3 tools/opusmt_models.py FOLDER gets them; then set PARSEH_OPUSMT_DIST)")
 if (( ${#missing[@]} )); then
   echo "Install first: ${missing[*]}" >&2
   exit 1

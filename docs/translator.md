@@ -50,7 +50,7 @@ Parseh a0.8.3 sends one beam and no n-gram bar. The beam search follows `tools/o
 - The same answer every time, with one thread and with four.
 - The refusals.
 
-`tools/release-check.sh` runs these tests and refuses to go on if any is skipped. It finds the models at `../Parseh-translator-models/dist` or at `PARSEH_OPUSMT_DIST`.
+`tools/release-check.sh` runs these tests and refuses to go on if any is skipped. It finds the models at `../Parseh-translator-models/dist` or at `PARSEH_OPUSMT_DIST`. `python3 tools/opusmt_models.py FOLDER` gets the published files, those the app gets, into a folder.
 
 ONNX Runtime's 8-bit kernels follow the processor, so a device's line can differ from the reference's by a word. The emulator offers AVX alone and wrote *I bambini stanno leggendo un libro in giardino.* where the computer, with AVX2 and VNNI, wrote *I bambini leggono un libro in giardino.* The tokens in and the decoding are the same. The device check compares the device with itself (the same line twice) and prints the reference's line beside it.
 
